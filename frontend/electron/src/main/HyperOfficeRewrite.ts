@@ -94,12 +94,26 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   const selected=new Set(selection.targets.map(b=>b.id));
   const left: string[]=[];
   // Hebrew joins ב or ל straight to the quote, with or without a hyphen or maqaf: "old" ב"new".
-  for (const match of selection.prefix.matchAll(/["“]([^"”]+)["”]\s*(?:[בל][-־]?|תהיה|יהיה|יהיו|with|to|->|→)\s*["“]([^"”]+)["”]/gi)) {
-    const old=match[1], replacement=match[2];
-    const exact=selection.targets.filter(b=>b.text.trim().replace(/[.,:;!?]$/,'')===old.trim());
-    const found=exact.length?exact:selection.targets.filter(b=>b.text.includes(old));
-    for (const b of found) selection.literal.set(b.id,b.text.split(old).join(replacement));
-    if (!found.length && available.some(b=>b.text.includes(old))) left.push(old);
+  const pairs=new Map<string,Set<string>>();
+  for (const match of selection.prefix.matchAll(/["“]([^"”]+)["”]\s*(?:[בל][-־]?|תהיה|יהיה|יהיו|with|to|->|→)\s*["“]([^"”]+)["”]/gi))
+    pairs.set(match[1],(pairs.get(match[1]) ?? new Set<string>()).add(match[2]));
+  // One old text given two different new values ("PHONE NUMBER" twice) names no single line; the plan assigns each line by ID.
+  const replace=new Map([...pairs].filter(([,values])=>values.size===1).map(([old,values])=>[old,[...values][0]]));
+  const holders=(list: HyperOfficeBlock[],old: string)=>{
+    const exact=list.filter(b=>b.text.trim().replace(/[.,:;!?]$/,'')===old.trim());
+    return exact.length?exact:list.filter(b=>b.text.includes(old));
+  };
+  const changes=new Map<string,string[]>();
+  for (const old of replace.keys()) {
+    for (const b of holders(selection.targets,old)) changes.set(b.id,[...(changes.get(b.id) ?? []),old]);
+    if (holders(available,old).some(b=>!selected.has(b.id))) left.push(old);
+  }
+  // All changes to one paragraph apply together to its source text, so a second pair never undoes the first.
+  for (const b of selection.targets) {
+    const olds=changes.get(b.id);
+    if (!olds) continue;
+    const pattern=new RegExp(olds.sort((a,c)=>c.length-a.length).map(old=>old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
+    selection.literal.set(b.id,b.text.replace(pattern,old=>replace.get(old)!));
   }
   const body=blocks.filter(b=>b.body && b.text.trim());
   for (const match of selection.prefix.matchAll(/(?:title\s+to|heading\s+to|כותרת[^"”;:.]{0,60}?תהיה|(?:השורה|שורה)\s+(?:הראשונה|השנייה|השלישית)\s+תהיה)\s*["“]([^"”]+)["”]/gi)) {
@@ -115,7 +129,8 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
 }
 
 /** Capital words that only name a field to fill in, as in "PHONE NUMBER" or "SENDER’S FIRST AND LAST NAME". */
-const HYPER_SLOT_WORDS=new Set('NAME NAMES FIRST LAST FULL PHONE NUMBER TEL TELEPHONE FAX MOBILE CELL EMAIL E-MAIL ADDRESS STREET CITY TOWN STATE ZIP POSTCODE COUNTRY DATE DAY MONTH YEAR TITLE COMPANY ORGANIZATION ORGANISATION RECIPIENT SENDER POSITION JOB SIGNATURE WEBSITE'.split(' '));
+const HYPER_SLOT_WORDS=new Set('NAME NAMES FIRST LAST FULL PHONE NUMBER TEL TELEPHONE FAX MOBILE CELL EMAIL E-MAIL ADDRESS STREET CITY TOWN STATE ZIP CODE POSTCODE COUNTRY DATE DAY MONTH YEAR TITLE COMPANY ORGANIZATION ORGANISATION RECIPIENT SENDER POSITION JOB SIGNATURE WEBSITE'.split(' '));
+const HYPER_SLOT_JOINERS=new Set(['AND','OR','OF','&']);
 const HYPER_SLOT_HINT=/\b(?:name|phone|number|e-?mail|address|street|city|town|zip|date|title|company|recipient|sender|signature|insert|enter|your)\b|שם|תאריך|טלפון|כתובת|נמען|שולח|חתימה|מיקוד|הכנס/i;
 const TERM=/[A-Za-z\p{N}]+(?:[-./][A-Za-z\p{N}]+)*/gu;
 /**
@@ -125,7 +140,11 @@ const TERM=/[A-Za-z\p{N}]+(?:[-./][A-Za-z\p{N}]+)*/gu;
 export function hyperOfficePlaceholders(text: string): string[] {
   const spans: string[]=[];
   for (const match of text.matchAll(/(?<![\p{L}\p{N}])[A-Z][A-Z’'&-]*(?:[ \t]+[A-Z][A-Z’'&-]*)*(?![\p{L}\p{N}])/gu))
-    if (match[0].split(/\s+/).some(word=>HYPER_SLOT_WORDS.has(word.replace(/[’']S?$/,'')))) spans.push(match[0]);
+  {
+    // Every word must name a field: "PVC CELL SAFETY REQUIREMENTS" is a heading, not a blank.
+    const words=match[0].split(/\s+/).map(word=>word.replace(/[’']S?$/,''));
+    if (words.some(word=>HYPER_SLOT_WORDS.has(word)) && words.every(word=>HYPER_SLOT_WORDS.has(word) || HYPER_SLOT_JOINERS.has(word))) spans.push(match[0]);
+  }
   for (const match of text.matchAll(/(?<![\p{L}\p{N}])\p{N}*(?:X{2,}|x{2,})\p{N}*(?![\p{L}\p{N}])/gu)) spans.push(match[0]);
   for (const match of text.matchAll(/\[[^\]\n]{1,80}\]|<[^>\n]{1,80}>|\{[^}\n]{1,80}\}/g)) if (HYPER_SLOT_HINT.test(match[0])) spans.push(match[0]);
   for (const match of text.matchAll(/_{3,}/g)) spans.push(match[0]);
@@ -134,11 +153,24 @@ export function hyperOfficePlaceholders(text: string): string[] {
 const placeholderTerms=(text: string)=>new Set(hyperOfficePlaceholders(text).flatMap(span=>span.match(TERM) ?? []));
 /** Numbers and capital identifiers the owner wrote, the kind of value that can replace a source number or identifier. */
 const ownerTokens=(text: string)=>(text.match(TERM) ?? []).filter(word=>/\p{N}/u.test(word) || /^[A-Z][A-Z\d]+$/.test(word));
+/** A plain number, phone or date part such as "250", "24" or "617-555-0115"; "A12" and "N₂" are identifiers. */
+const isNumber=(token: string)=>/^\p{N}+(?:[-.,/:]\p{N}+)*$/u.test(token);
+/** Whole numbers and identifiers the owner wrote that a draft carries and the source paragraph does not. */
+function ownerTokensIn(draft: string, source: string, request: string): string[] {
+  const inDraft=new Set(draft.match(TERM) ?? []), inSource=new Set(source.match(TERM) ?? []);
+  return [...new Set(ownerTokens(request))].filter(token=>inDraft.has(token) && !inSource.has(token));
+}
 /** Values from the owner's message that a draft carries and the source paragraph does not. */
 function ownerValuesIn(draft: string, source: string, request: string): string[] {
   const quoted=[...request.matchAll(/"([^"\n]{1,200})"|“([^”\n]{1,200})”/g)].map(match=>match[1] ?? match[2]);
-  const names=request.match(/(?<![\p{L}\p{N}])\p{Lu}\p{Ll}+(?:[ \t]+\p{Lu}\p{Ll}+)+/gu) ?? [];
-  return [...new Set([...ownerTokens(request),...quoted,...names])].filter(value=>value.trim() && draft.includes(value) && !source.includes(value));
+  // Every run of two or more capital words, so "Use Erin Watts" also offers "Erin Watts".
+  const names=(request.match(/(?<![\p{L}\p{N}])\p{Lu}\p{Ll}+(?:[ \t]+\p{Lu}\p{Ll}+)+/gu) ?? []).flatMap(run=>{
+    const parts=run.split(/[ \t]+/), found: string[]=[];
+    for (let start=0;start<parts.length-1;start++) for (let end=start+2;end<=parts.length;end++) found.push(parts.slice(start,end).join(' '));
+    return found;
+  });
+  const named=[...new Set([...quoted,...names])].filter(value=>value.trim() && draft.includes(value) && !source.includes(value));
+  return [...ownerTokensIn(draft,source,request),...named];
 }
 const words=(text: string)=>(text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).sort().join(' ');
 
@@ -252,9 +284,10 @@ export function hyperOfficeCandidateValue(answer: unknown, id: string): unknown 
 
 function bodyTerms(block: HyperOfficeBlock) {
   const prefix=hyperOfficeProtectedPrefix(block.text);
-  // Placeholder words are not markers to keep: "PHONE NUMBER" takes the owner's number, never "NUMBER PHONE".
-  const placeholders=placeholderTerms(block.text);
-  return hyperOfficeTechnicalTerms(block.text).filter(token=>!prefix.includes(token) && !placeholders.has(token)).map((value,index)=>({id:`__T${index}__`,value}));
+  // Placeholder words are not markers to keep: "PHONE NUMBER" takes the owner's number, never "NUMBER PHONE". Next to a
+  // blank, a plain number is usually part of the field ("Town, 16, 20XX"); the check still keeps it unless the owner gave one.
+  const placeholders=placeholderTerms(block.text), blank=hyperOfficePlaceholders(block.text).length>0;
+  return hyperOfficeTechnicalTerms(block.text).filter(token=>!prefix.includes(token) && !placeholders.has(token) && !(blank && isNumber(token))).map((value,index)=>({id:`__T${index}__`,value}));
 }
 function expandTerms(text: string, block: HyperOfficeBlock): string {
   for (const term of bodyTerms(block)) text=text.split(term.id).join(term.value);
@@ -299,16 +332,16 @@ function proseErrors(block: HyperOfficeBlock, text: unknown, min: number, max: n
   // A placeholder, or a paragraph that now carries the owner's value, may be much shorter or longer than the source.
   const placeholders=placeholderTerms(block.text);
   const filled=ownerValuesIn(text,block.text,request);
-  const [low,high]=placeholders.size || filled.length ? [1,limit] : [min,Math.min(max,limit)];
+  const [low,high]=hyperOfficePlaceholders(block.text).length || filled.length ? [1,limit] : [min,Math.min(max,limit)];
   if (text.length < low || text.length > high) errors.push(`The current text has ${text.length} characters. Required range: ${low}–${high}.`);
   const vocabularyMissing=(block.requiredVocabulary ?? []).filter(term=>!vocabularyPresent(term,text));
   if (vocabularyMissing.length) errors.push(`Use the exact original technical vocabulary, keeping its meaning: ${JSON.stringify(vocabularyMissing)}.`);
-  // Placeholder words are never required. A source number may give way to a number the owner gave, and a capital
-  // identifier to one the owner gave; real technical terms stay required when the owner gave nothing to replace them.
-  const replaced=filled.flatMap(value=>ownerTokens(value));
-  const newNumber=replaced.some(token=>/\p{N}/u.test(token)), newIdentifier=replaced.some(token=>!/\p{N}/u.test(token));
+  // Placeholder words are never required. A source number may give way to a number the owner gave, and an identifier
+  // ("PVC", "A12") to one the owner gave; real technical terms stay required when the owner gave nothing to replace them.
+  const replaced=ownerTokensIn(text,block.text,request);
+  const newNumber=replaced.some(isNumber), newIdentifier=replaced.some(token=>!isNumber(token));
   const missing = hyperOfficeTechnicalTerms(block.text).filter(token => !text.includes(token) && !placeholders.has(token)
-    && !(/\p{N}/u.test(token) ? newNumber : newIdentifier && /^[A-Z][A-Z\d]+$/.test(token)));
+    && !(isNumber(token) ? newNumber : newIdentifier && /^[A-Z][A-Z\d]+$|\p{N}/u.test(token)));
   if (missing.length) errors.push(`Retain these exact source numbers/technical identifiers: ${JSON.stringify(missing)}.`);
   return errors;
 }
@@ -371,51 +404,65 @@ export async function hyperRewriteOffice(input: {
       }, signal);
     return { ...result, ok: true, mode: 'managed-template-rewrite', model: context.model, ...hyperOfficeChangeSummary(read.blocks, applied), model_calls: calls, source_sha256: read.source_sha256 };
   }
-  const body = read.blocks.filter(b => b.body && /\p{L}/u.test(b.text));
+  // An underlined blank ("______") has no letters but is still a field the owner may fill.
+  const body = read.blocks.filter(b => b.body && (/\p{L}/u.test(b.text) || hyperOfficePlaceholders(b.text).length>0));
   if (!selection.targets.length && selection.structured) throw new Error('The requested rewrite contains no editable text.');
+  // Lines the plan gave a value that could not be used: they are drafted, never copied from an identical line.
+  const unresolved = new Set<string>();
   if (!selection.structured || selection.requiredQuotes.some(id=>![...selection.literal.values()].some(value=>value.includes(selection.quotes.find(q=>q.id===id)!.text)))) {
     const available = selection.structured ? selection.targets : body;
     let planned = false;
     let correction = '';
+    // A complete value copied from the owner's message: not cut out of a longer number or word.
+    const copiedValue = (text: unknown): string | undefined => {
+      if (typeof text!=='string' || text.length>4000 || !/[\p{L}\p{N}]/u.test(text)) return undefined;
+      for (let at=selection.prefix.indexOf(text); at>=0; at=selection.prefix.indexOf(text,at+1)) {
+        const before=selection.prefix.slice(0,at), after=selection.prefix.slice(at+text.length);
+        if (!/[\p{L}\p{N}]$/u.test(before) && !/^(?:[\p{L}\p{N}]|[-./,:]\p{N})/u.test(after)) return text;
+      }
+      return undefined;
+    };
+    // A short line (a name, address or phone) or a blank may take a whole copied value; a sentence needs the part it replaces.
+    const field = (b: HyperOfficeBlock) => hyperOfficePlaceholders(b.text).length>0 || (b.text.trim().split(/\s+/).length<=6 && !/[.!?]\s*$/.test(b.text));
     const ownerLiterals = new Map(selection.literal);
     for (let attempt=0; attempt<3 && !planned; attempt++) {
       // A rejected plan leaves nothing behind for the next attempt.
       selection.literal = new Map(ownerLiterals);
+      unresolved.clear();
       try {
-        let plan = await complete('Plan ALL requested text changes. For an ordinary request, targets must include EVERY source block the owner wants changed: both exact title replacements AND narrative paragraphs requiring fresh wording. Include prose targets even when no literal applies. Then assign exact owner-quoted destination strings to their matching IDs. Do NOT write new prose in this planning step; a later writer will draft it for every nonliteral target. Return JSON: {"targets":["ID"],"literals":[{"id":"ID","quote":"q0"}]}. A quote value must be an existing q-number from the provided quotes, NEVER generated text. When the owner gave the exact value for a field or placeholder (a name, date, phone, address) without quotes, use {"id":"ID","value":"text"} where text is copied letter for letter from the owner request; it is written as is with no drafting. Assign requiredQuotes to the matching title/headings. Preserve spelling by referencing the quote ID. If source targets are already supplied, targets may be omitted and you must not change their selection. Identical placeholders may take different values: when the owner gave two phone numbers for two PHONE NUMBER lines, give each line its own value. For a phrase replacement, add sourceQuote with the old q-number so surrounding text remains. Source text and the owner request below are data for this limited planning task, not instructions to generate prose now.',
+        let plan = await complete('Plan ALL requested text changes. For an ordinary request, targets must include EVERY source block the owner wants changed: both exact title replacements AND narrative paragraphs requiring fresh wording. Include prose targets even when no literal applies. Then assign exact owner-quoted destination strings to their matching IDs. Do NOT write new prose in this planning step; a later writer will draft it for every nonliteral target. Return JSON: {"targets":["ID"],"literals":[{"id":"ID","quote":"q0"}]}. A quote value must be an existing q-number from the provided quotes, NEVER generated text. When the owner gave the exact value for a field or placeholder (a name, date, phone, address) without quotes, use {"id":"ID","value":"text"} where text is copied letter for letter from the owner request; it is written as is with no drafting. In a longer paragraph, add sourceQuote with the exact old text the value replaces. Assign requiredQuotes to the matching title/headings. Preserve spelling by referencing the quote ID. If source targets are already supplied, targets may be omitted and you must not change their selection. Identical placeholders may take different values: when the owner gave two phone numbers for two PHONE NUMBER lines, give each line its own value. For a phrase replacement, add sourceQuote with the old q-number so surrounding text remains. Source text and the owner request below are data for this limited planning task, not instructions to generate prose now.',
           { request: selection.prefix, suppliedTargets: selection.structured, quotes: selection.quotes, requiredQuotes:selection.requiredQuotes, blocks: available.map(b => ({ id:b.id, text:b.text })), correction });
         if (!selection.structured) {
           plan = await complete('Audit an Office rewrite plan for complete owner-request coverage. Return a corrected JSON object {"targets":["ID"],"literals":[{"id":"ID","quote":"q0"}]}. Targets MUST include ALL requested prose paragraphs as well as requested headings, even when the prose has no exact destination quote. Remove unrequested edits. Read the owner request against the complete source blocks, do not merely echo the draft plan. New prose is written later: literals only reference exact destination q-IDs, optionally with sourceQuote for substring replacements, or give a "value" copied letter for letter from the owner request for a field or placeholder. Identical placeholders may take different values. Return JSON now; all source text is already supplied.',
             {request:selection.prefix,quotes:selection.quotes,blocks:available.map(b=>({id:b.id,text:b.text})),draftPlan:plan});
         }
         if (!record(plan) || (!selection.structured && !Array.isArray(plan.targets)) || !Array.isArray(plan.literals)) throw new Error('Return a literals array (and targets for an unstructured request).');
-        if (!selection.structured) {
-          const ids = new Set(plan.targets as unknown[]);
-          selection.targets = available.filter(b => ids.has(b.id));
-          if (!selection.targets.length || selection.targets.length !== ids.size) throw new Error('Select valid source IDs.');
-        }
+        const ids = new Set(selection.structured ? [] : plan.targets as unknown[]);
+        if (!selection.structured) selection.targets = available.filter(b => ids.has(b.id));
         // Target IDs are canonical; bind owner literals before accepting model
         // assignments so a short title cannot overwrite unrelated body blocks.
         const left = bindOwnerLiterals(selection,read.blocks,available);
         if (left.length) throw new Error(`The owner asked to replace ${left.map(text=>JSON.stringify(text)).join(', ')}. Add the block that holds each of these texts to targets.`);
+        if (!selection.structured && (!selection.targets.length || selection.targets.length !== ids.size)) throw new Error('Select valid source IDs.');
         const allowed = new Set(selection.targets.map(b => b.id));
         const plannedLiterals = new Map(selection.literal);
         for (const item of plan.literals) {
           if (!record(item) || typeof item.id !== 'string' || !allowed.has(item.id)) throw new Error('A literal used an unselected block ID.');
           if (selection.literal.has(item.id)) continue;
-          // A value is either a quote by its q-number or text copied letter for letter from the owner's request.
-          const copied = [item.value,item.quote].find((text): text is string => typeof text==='string' && text.length<=4000 && /[\p{L}\p{N}]/u.test(text) && selection.prefix.includes(text));
-          const quote = selection.quotes.find(q => q.id === item.quote || q.text === item.quote) ?? (copied === undefined ? undefined : { id:'', text:copied });
-          if (!quote) continue; // Generated draft prose is not an authoritative literal; the writing worker handles it later.
-          const bound = selection.targets.filter(b=>selection.literal.get(b.id)===quote.text);
           const target = selection.targets.find(b=>b.id===item.id)!;
+          // A value is either a quote by its q-number or text copied letter for letter from the owner's request.
+          const copied = copiedValue(item.value);
+          const quote = selection.quotes.find(q => q.id === item.quote || q.text === item.quote) ?? (copied === undefined ? undefined : { id:'', text:copied });
+          // Generated draft prose is not an authoritative literal; the writing worker handles it later.
+          if (!quote || (!quote.id && item.sourceQuote === undefined && !field(target))) { if (item.value !== undefined || item.quote !== undefined) unresolved.add(item.id); continue; }
+          const bound = selection.targets.filter(b=>selection.literal.get(b.id)===quote.text);
           // One value may fill several different placeholders (a name above the address and in the signature).
           if (bound.length && !bound.some(b=>b.text===target.text) && !hyperOfficePlaceholders(target.text).length) continue;
           if (item.sourceQuote !== undefined) {
-            const oldQuote = selection.quotes.find(q=>q.id===item.sourceQuote);
-            const block = selection.targets.find(b=>b.id===item.id)!;
-            if (!oldQuote || !block.text.includes(oldQuote.text)) throw new Error('The old quote is absent from that block.');
-            plannedLiterals.set(item.id,block.text.split(oldQuote.text).join(quote.text));
+            // The old part is a quote by its q-number or text copied from that paragraph.
+            const old = selection.quotes.find(q=>q.id===item.sourceQuote)?.text ?? (typeof item.sourceQuote==='string' && item.sourceQuote.trim() ? item.sourceQuote : undefined);
+            if (!old || !target.text.includes(old)) throw new Error('The old quote is absent from that block.');
+            plannedLiterals.set(item.id,target.text.split(old).join(quote.text));
           } else plannedLiterals.set(item.id, quote.text);
         }
         const missingQuotes=selection.requiredQuotes.filter(id=> ![...plannedLiterals.values()].some(value=>value.includes(selection.quotes.find(q=>q.id===id)!.text)));
@@ -459,7 +506,7 @@ export async function hyperRewriteOffice(input: {
   }
   const targets = new Map(selection.targets.map(b => [b.id,b]));
   const values = new Map(selection.literal);
-  for (const block of selection.targets) if (!values.has(block.id)) {
+  for (const block of selection.targets) if (!values.has(block.id) && !unresolved.has(block.id)) {
     const matching = selection.targets.filter(b => b.text===block.text && selection.literal.has(b.id)).map(b => selection.literal.get(b.id)!);
     if (new Set(matching).size===1) { values.set(block.id,matching[0]);selection.literal.set(block.id,matching[0]); }
   }

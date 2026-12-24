@@ -438,6 +438,59 @@ describe('a rewrite that fills placeholders with the owner\'s values',()=>{
   expect(complete).toHaveBeenCalledTimes(4);
   expect(JSON.parse(complete.mock.calls[2][1]).correction).toContain('דנה כהן');
  });
+ it('compares whole numbers and keeps identifiers and formulas apart from plain numbers',()=>{
+  const pipe=sourceBlocks[4];
+  // "paragraph 3" is not a new number for a draft that invents 350.
+  expect(hyperOfficeDraftErrors(pipe,'This PVC pipe handles 350 kPa at its inlet.','Rewrite paragraph 3 more plainly.').join(' ')).toContain('250');
+  expect(hyperOfficeDraftErrors(pipe,'This PVC pipe now handles 25 kPa at its inlet.','Change the rating from 250 to 25 kPa.')).toEqual([]);
+  const coded={...pipe,text:'Valve A12 vents N₂ at 250 kPa during the purge cycle.'};
+  const errors=hyperOfficeDraftErrors(coded,'The valve vents gas at 300 kPa during each purge cycle.','Change the pressure to 300 kPa.').join(' ');
+  expect(errors).toContain('A12');expect(errors).toContain('N₂');expect(errors).not.toContain('250');
+ });
+ it('has no length range for underlined or Hebrew bracketed blanks, and finds a name after an opening verb',()=>{
+  const block=(text:string)=>({...sourceBlocks[0],text,characters:text.length});
+  expect(hyperOfficeDraftErrors(block('By ______________'),'By Jo','Sign it as Jo.')).toEqual([]);
+  expect(hyperOfficeDraftErrors(block('[שם הנמען המלא]'),'דן','המכתב לדן.')).toEqual([]);
+  expect(hyperOfficeDraftErrors(block('Dear valued customer and long-time partner,'),'Erin Watts','Use Erin Watts as recipient.')).toEqual([]);
+ });
+ it('takes a planner value only whole, and only for a short line unless it names the text it replaces',async()=>{
+  const plan=JSON.stringify({targets:['b3','b5'],literals:[{id:'b3',value:'617-555'},{id:'b5',value:'300 kPa'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b3:['617-555-0115'],b5:['This PVC pipe now handles 300 kPa at its inlet.']}));
+  const {error,plans}=await run('Her phone is 617-555-0115. Change the pipe rating to 300 kPa.',complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b3',text:'617-555-0115'},{id:'b5',text:'This PVC pipe now handles 300 kPa at its inlet.'}]);
+  const replaced=JSON.stringify({targets:['b5'],literals:[{id:'b5',value:'300',sourceQuote:'250'}]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(replaced).mockResolvedValueOnce(replaced);
+  expect((await run('Change the pipe rating to 300 kPa.',second)).plans.at(-1)?.edits).toEqual([{id:'b5',text:'The PVC pipe is rated to 300 kPa at the inlet.'}]);
+ });
+ it('keeps two different values for identical lines and applies two quoted pairs in one paragraph together',async()=>{
+  const plan=JSON.stringify({targets:['b3','b4'],literals:[{id:'b3',quote:'q1'},{id:'b4',quote:'q3'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {plans}=await run('Replace "PHONE NUMBER" with "617-555-0115" at the top and "PHONE NUMBER" with "512-555-0111" at the bottom.',complete);
+  expect(plans.at(-1)?.edits).toEqual([{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  const hebrew=[{id:'h1',part:'word/document.xml',index:0,text:'לכבוד דנה כהן, תל אביב',characters:22,body:true}];
+  const both=JSON.stringify({targets:['h1'],literals:[]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(both).mockResolvedValueOnce(both);
+  expect((await run('החלף את "דנה כהן" ב"רות לוי" ואת "תל אביב" ב"חיפה".',second,hebrew)).plans.at(-1)?.edits).toEqual([{id:'h1',text:'לכבוד רות לוי, חיפה'}]);
+ });
+ it('drafts a line whose planner value was refused instead of copying its twin, and frees the day of a blank date',async()=>{
+  const plan=JSON.stringify({targets:['b2','b3','b4'],literals:[{id:'b3',value:'617-555-0115'},{id:'b4',value:'512-555-9999'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b2:['Austin, December 24, 2026'],b4:['512-555-0111']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  const drafted=JSON.parse(complete.mock.calls[2][1]).blocks.find((b:{id:string})=>b.id==='b2');
+  expect(drafted.technicalMarkers).toEqual([]);
+ });
+ it('names a quoted text the plan left out even when it selected nothing',async()=>{
+  const hebrew=['לכבוד דנה כהן','שלום רב.'].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const none=JSON.stringify({targets:[],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValue(none);
+  const {error}=await run('החלף את "דנה כהן" ב"רות לוי".',complete,hebrew);
+  expect(error.message).toContain('דנה כהן');
+ });
 });
 
 it('finds placeholders without treating real capital terms, units or citations as blanks',()=>{
@@ -446,4 +499,8 @@ it('finds placeholders without treating real capital terms, units or citations a
  expect(hyperOfficePlaceholders('16 בספטמבר 20XX')).toEqual(['20XX']);
  expect(hyperOfficePlaceholders('Signed by [Your name] on ____')).toEqual(['[Your name]','____']);
  expect(hyperOfficePlaceholders('The PVC pipe from Exxon is 250 [mm] long, see [1] and <b>.')).toEqual([]);
+});
+it('does not treat a capital heading with one field word as a blank',()=>{
+ expect(hyperOfficePlaceholders('PVC CELL SAFETY REQUIREMENTS')).toEqual([]);
+ expect(hyperOfficePlaceholders('STREET ADDRESS | CITY NAME, STATE NAME ZIP CODE')).toEqual(['STREET ADDRESS','CITY NAME','STATE NAME ZIP CODE']);
 });
