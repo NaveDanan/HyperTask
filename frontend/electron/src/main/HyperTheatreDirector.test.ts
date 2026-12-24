@@ -166,7 +166,7 @@ describe('buildHyperTheatre', () => {
   it('asks once to keep a saved field a revision renamed, and publishes the fields the app declares', async () => {
     const previous = (await run([app('x')]).result).app!;
     const renaming: HyperTheatreChecker = async (candidate, compiled, signal) => ({ ...await checker()(candidate, compiled, signal),
-      schema: Object.values(candidate.files).join('\n').includes('NAMEFIELD') ? { books: { name: 'text' } } : { books: { title: 'text' } } });
+      schema: (Object.values(candidate.files).join('\n').includes('NAMEFIELD') ? { books: { name: 'text' } } : { books: { title: 'text' } }) as HyperTheatreCheckResult['schema'] });
     const h = run([edit('<Stage>x</Stage>', '<Stage>NAMEFIELD</Stage>'), 'The person asked for it.'], { previous, checker: renaming });
     const result = await h.result;
     expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the text field "title" of "books"');
