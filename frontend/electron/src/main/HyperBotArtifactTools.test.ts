@@ -563,3 +563,32 @@ it('binds part-limited text rewrites to the selected document parts and passes t
   expect(() => edit.parse({ ...base, parts: ['ppt/slides/slide1.xml'] })).toThrow();
   expect(() => edit.parse({ ...base, parts: ['word/../document.xml'] })).toThrow();
 });
+
+describe('render results (ledger N13)', () => {
+  it('does not report a passing verifier render as ok:false when its render entry carries no ok', async () => {
+    const workspace = new HyperBotWorkspace(fixtureRoot());
+    const docx = (await hyperBotGenerateFile({ name: 'letter.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Dear Dana,' }] })).bytes;
+    const runArtifactCli = vi.fn(async (cli: string[]) => {
+      if (cli[1] === 'create') {
+        fs.writeFileSync(cli[cli.indexOf('--out') + 1]!, docx);
+        return { ok: true as const, data: { ok: true, warnings: [{ name: 'unused_field', field: 'subtitle', detail: 'The subtitle is shown only on a cover page.' }] }, stdout: '', stderr: '', exitCode: 0 };
+      }
+      // The verifier as it was: a render entry with backend and page count, and no ok of its own.
+      return { ok: true as const, data: { ok: true, checks: [], warnings: [], errors: [], render: { backend: 'microsoft-office', page_count: 1 } }, stdout: '', stderr: '', exitCode: 0 };
+    });
+    const createTool = hyperBotArtifactTools(workspace, { runArtifactCli } as unknown as HyperArtifactBridge).find(t => t.name === 'bot_artifact_create')!;
+
+    const created = await createTool.run(
+      { name: 'letter.docx', format: 'docx', destination: 'bot', spec: { title: 'Letter', subtitle: 'Visit', blocks: [{ type: 'paragraph', text: 'Dear Dana,' }] } },
+      signal,
+      null,
+      { botId: 'scout', delivery: null },
+    ) as { verification: { ok: boolean; render: Record<string, unknown> }; warnings: string[] };
+
+    expect(created.verification.ok).toBe(true);
+    expect(created.verification.render).toEqual({ backend: 'microsoft-office', pageCount: 1 });
+    expect(created.verification.render.ok).not.toBe(false);
+    // A spec field the builder left out reaches the model.
+    expect(created.warnings.join('\n')).toMatch(/subtitle/);
+  });
+});

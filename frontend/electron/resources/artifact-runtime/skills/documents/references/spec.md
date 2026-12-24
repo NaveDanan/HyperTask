@@ -7,8 +7,8 @@ Write a UTF-8 JSON object and pass it to `docx create` with `--spec`. Use the fi
 | Field | Value and use |
 | --- | --- |
 | `title` | Required nonempty string. Used in file metadata and on the dedicated cover when requested. |
-| `subtitle` | Optional string shown on the cover. |
-| `author`, `date` | Optional strings shown on the cover. The author also sets file metadata. Use the date as the reader should see it. |
+| `subtitle` | Optional string shown only on the cover. Without a cover it is reported as unused; put it in a paragraph block instead. |
+| `author`, `date` | Optional strings shown on the cover. The author also sets file metadata. Without a cover the date opens the body, unless a block already contains it. Use the date as the reader should see it. |
 | `subject` | Optional string for file metadata and the cover label. |
 | `keywords` | Array of metadata strings. Defaults to an empty array. |
 | `theme` | Object for type, colors, and page dimensions. |

@@ -94,6 +94,8 @@ export interface HyperBotsTool {
    */
   run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: {
     delivery: HyperBotsDelivery | null; approvalId?: string; botId?: string; beforeFileWrite?: () => void;
+    /** The bot's display name, for the author of a file it creates. */
+    botName?: string;
     /** Called right before the tool changes something outside the app (e.g. launches the Excel write helper); throws when it may no longer. */
     beforeEffect?: () => void;
   } & HyperBotsToolContext): Promise<unknown>;
@@ -2709,7 +2711,7 @@ export class HyperBotsRuntime {
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
         } } : {}),
-        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, uploads: this.uploads(run), beforeFileWrite: () => {
+        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: settings.bots.find(row => row.id === cur.botId)?.name, uploads: this.uploads(run), beforeFileWrite: () => {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
           }

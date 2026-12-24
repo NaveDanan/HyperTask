@@ -365,7 +365,8 @@ function summarizeRender(raw: unknown, stagingDir: string): Record<string, unkno
       }))
     : [];
   return {
-    ok: raw.ok === true,
+    // A verifier's render entry may carry no ok of its own; a missing value is not a failure.
+    ...(typeof raw.ok === 'boolean' && { ok: raw.ok }),
     ...(typeof raw.backend === 'string' && { backend: raw.backend }),
     ...(typeof raw.page_count === 'number' && { pageCount: raw.page_count }),
     ...(pages.length ? { pages } : {}),
