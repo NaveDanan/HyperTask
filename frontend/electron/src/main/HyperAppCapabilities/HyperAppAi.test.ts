@@ -298,6 +298,22 @@ describe('ai.run through the host', () => {
     expect(fetched).toHaveLength(1);
   });
 
+  it('learns that a model cannot read images and then refuses them without contacting it', async () => {
+    const { open, asked, reply, op } = setup();
+    const session = await open();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    answer = body => body.messages.some((message: any) => Array.isArray(message.content))
+      ? new Response('{"error":{"message":"image input is not supported by this model"}}', { status: 400 }) : json('A guess');
+    const withImage = async () => op({ op: 'call', session, id: randomUUID(), mode: 'saved', method: 'ai.run', args: { prompt: 'What is it?', images: [null] },
+      blobs: [{ path: ['images', 0], upload: (await op({ op: 'put', session, type: 'image/png', bytes: png })).value.upload }], gestureAgeMs: 10 });
+    const first = withImage();
+    await reply((await asked()).ask, 'allow');
+    expect(await first).toEqual({ ok: false, error: 'noVision' });
+    const sent = fetched.length;
+    expect(await withImage()).toEqual({ ok: false, error: 'noVision' });
+    expect(fetched).toHaveLength(sent);
+  });
+
   it('sends every turn of a request to the endpoint the person agreed to', async () => {
     const { open, call, asked, reply } = setup();
     await open();

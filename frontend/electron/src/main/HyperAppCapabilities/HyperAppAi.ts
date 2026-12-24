@@ -237,15 +237,24 @@ function codeOfFailure(error: unknown): string {
 
 /** The ai capability in main: `ai.run` through the person's configured model, asked once per app and endpoint. */
 export const hyperAppAiMain = hyperAppMain(hyperAppAi, services => {
-  /** An engine bound to the primary endpoint at `host`, the one the person agreed to, for every turn of one request. */
-  const engineFor = (model: string, host: string) => new HyperBotsOpenAIEngine({
-    fetch: services.fetch,
-    endpoint: async () => {
-      const endpoint = await hyperRouteModel(services.supportDirectory, services.unprotect, hyperEncode({ endpoint: 'primary', id: model }));
-      if (new URL(endpoint.baseUrl).host !== host) throw new HyperBotsEngineError(hyperEndpointUnavailable);
-      return endpoint;
-    },
-  });
+  /**
+   * An engine bound to the primary endpoint at `host`, the one the person agreed to, for every turn of a request. Kept per
+   * host and model, so what it learned (such as a model without vision) holds for the next request.
+   */
+  const engines = new Map<string, HyperBotsOpenAIEngine>();
+  const engineFor = (model: string, host: string) => {
+    const key = `${host}\n${model}`;
+    let engine = engines.get(key);
+    if (!engine) engines.set(key, engine = new HyperBotsOpenAIEngine({
+      fetch: services.fetch,
+      endpoint: async () => {
+        const endpoint = await hyperRouteModel(services.supportDirectory, services.unprotect, hyperEncode({ endpoint: 'primary', id: model }));
+        if (new URL(endpoint.baseUrl).host !== host) throw new HyperBotsEngineError(hyperEndpointUnavailable);
+        return endpoint;
+      },
+    }));
+    return engine;
+  };
   const budget = new HyperAppAiBudget();
   const grants = new HyperAppGrants();
 
