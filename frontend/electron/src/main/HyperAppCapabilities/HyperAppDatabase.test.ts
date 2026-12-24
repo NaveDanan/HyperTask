@@ -75,6 +75,10 @@ describe('the checker stand-in answers like the real database', () => {
       { id: 'f', createdAt: 1300, title: 'BOOKS', amount: '0.1', day: 1767225600000, paid: false, tags: ['work'] },
     ];
     same('db.write', { table: 'expenses', ops: rows.map(row => ({ op: 'add', row })) });
+    // a and b share createdAt: written order, reversed for newest first.
+    const ties = (orderBy: string) => same('db.query', { table: 'expenses', orderBy }).rows.map((row: { id: string }) => row.id).filter((id: string) => id === 'a' || id === 'b');
+    expect(ties('createdAt')).toEqual(['a', 'b']);
+    expect(ties('-createdAt')).toEqual(['b', 'a']);
     for (const bad of [{ amount: 'twelve' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
       same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'z', ...bad } }] });
     }

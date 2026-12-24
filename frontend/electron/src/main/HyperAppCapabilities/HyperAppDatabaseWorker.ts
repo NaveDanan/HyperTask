@@ -403,7 +403,9 @@ export class HyperAppDatabaseEngine {
       if (field.type === 'list') fail('badQuery');
       return `${field.column}${field.type === 'text' ? ' COLLATE NOCASE' : ''} ${descending ? 'DESC' : 'ASC'}`;
     });
-    return ` ORDER BY ${[...terms, 'createdAt ASC', 'rowid ASC'].join(', ')}`;
+    // Rows written together share createdAt: they follow the order they were written in, reversed for newest first.
+    const newest = list.find(item => item === 'createdAt' || item === '-createdAt') === '-createdAt';
+    return ` ORDER BY ${[...terms, 'createdAt ASC', newest ? 'rowid DESC' : 'rowid ASC'].join(', ')}`;
   }
   private count(value: unknown, fallback: number, max: number, tooLarge: boolean) {
     if (value === undefined || value === null) return fallback;

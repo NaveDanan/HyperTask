@@ -222,7 +222,8 @@ const hyperAppDbMock: HyperAppMock = (input, state) => {
       if (field.type === 'list') fail('badQuery');
       return { name: field.name, nocase: field.type === 'text', sign: descending ? -1 : 1 };
     });
-    terms.push({ name: 'createdAt', nocase: false, sign: 1 }, { name: 'seq', nocase: false, sign: 1 });
+    const newest = list.find(item => item === 'createdAt' || item === '-createdAt') === '-createdAt';
+    terms.push({ name: 'createdAt', nocase: false, sign: 1 }, { name: 'seq', nocase: false, sign: newest ? -1 : 1 });
     return (a: Record<string, any>, b: Record<string, any>) => {
       for (const term of terms) { const order = compare(a[term.name], b[term.name], term.nocase) * term.sign; if (order) return order; }
       return 0;
@@ -410,7 +411,7 @@ export const hyperAppDatabase = hyperAppContract({
   manifest: [
     {
       name: 'useTable',
-      signature: `useTable<T>(name, {fields:{[field]:${FIELD_TYPES}}, search?, where?, orderBy?:'field'|'-field'|string[], limit?:500, offset?, seed?}) -> {rows:(T & {id, createdAt, updatedAt})[], total, ready, add(row):Promise<id|null>, addMany(rows):Promise<ids|null>, update(id, patch):Promise<boolean>, remove(id):Promise<boolean>, clear():Promise<boolean>, find({where?, search?, orderBy?, limit?, offset?}):Promise<{rows, total}>}`,
+      signature: `useTable<T>(name, {fields:{[field]:${FIELD_TYPES}}, search?, where?, orderBy?:'field'|'-field'|string[], limit?:500, offset?, seed?}) -> {rows:(T & {id, createdAt, updatedAt})[], total, ready, add(row):Promise<id|null>, addMany(rows):Promise<ids|null>, update(id, patch|(row)=>patch):Promise<boolean>, remove(id):Promise<boolean>, clear():Promise<boolean>, find({where?, search?, orderBy?, limit?, offset?}):Promise<{rows, total}>}`,
     },
     {
       name: 'useTotals',
@@ -420,13 +421,13 @@ export const hyperAppDatabase = hyperAppContract({
   prompt: [
     "Database: `useTable(name, {fields})` keeps records in this app's own database on this computer. Use it for anything that grows: records, entries, contacts, inventory, logs. Keep useCollection for a short list and useStored for settings.",
     "- Names: a table or field name is a letter followed by letters, digits or _ (at most 40). Every row also has `id`, `createdAt` and `updatedAt` (ms): never declare them.",
-    `- fields: {name: ${FIELD_TYPES}}. date is 'YYYY-MM-DD' (or a full ISO time); list is an array of text or numbers; nested objects are refused. Convert form input before writing (Number(value) for a number, checked for a boolean). An empty string stores nothing for number and date.`,
+    `- fields: {name: ${FIELD_TYPES}}. date is 'YYYY-MM-DD' (or a full ISO time); list is an array of text or numbers; nested objects are refused. Convert form input before writing (Number(value) for a number, checked for a boolean). An empty number or date stores null; text keeps ''.`,
     '- Declare every field in `fields`, in every useTable call for that table. Adding fields later is safe: old rows keep their values and are empty in the new field. A field keeps the type it was created with: to change a type, add a new field. Never rename or drop a field to tidy up.',
-    "- Reading: `rows` is one page, oldest first unless `orderBy` ('amount', '-createdAt' for newest first, or an array). `limit` is at most 500 (the default); `total` counts every match: page with `offset` and show Previous/Next when total > limit. Never load everything.",
-    "- `search` finds text in text, date and list fields (ignores case). `where: {field: value}` matches exactly (null = empty), or use {gt, gte, lt, lte, contains, in:[...], not}; a list field takes only {contains: item}. Keep search text and filters in state and pass them in: the table filters, not the browser.",
-    "- Writing: `add(row)` resolves the new id, `addMany(rows)` the ids (any number, written 1,000 at a time), `update(id, patch)` changes only the given fields, `remove(id)` offers Undo, `clear()` empties the table with no undo, so ask with confirmAction first. They never throw: on failure the person already saw why, and they resolve null or false. `rows` refreshes by itself after every change, also in other windows.",
-    "- Totals: `useTotals(name, {where?, search?, groupBy?, period?, sum?: [numberFields]})` -> {count, sums, groups:[{key, count, sums}]}. Never add up `rows` in the browser: they are one page. `period` ('day'|'month'|'year') groups a date field. Groups are ordered by key, at most 500 (`more` says there were more).",
-    '- `seed` rows are added only when the table is created, never again. `find(query)` reads another page or filter without rendering it, for example to export every row page by page.',
+    "- Reading: `rows` is one page of rows: your fields (null when empty) plus id, createdAt and updatedAt. `orderBy`: 'price' ascending, '-price' descending, or an array of those; text ignores case, empty values count as lowest, rows written together keep their order (newest first with '-createdAt'). Without orderBy, oldest first. Set `limit` to your page size (at most 500) and page with `offset`: `total` counts every match, so show Previous/Next when total > limit. Never load everything.",
+    "- `search` finds text in text, date and list fields (ignores case). `where: {field: value}` matches exactly (null = empty), or use {gt, gte, lt, lte, contains, in:[...], not}; a list field takes only {contains: item}. Every key in `where` must match (for either-or, run two queries). Keep search text and filters in state and pass them in: the table filters, not the browser.",
+    "- Writing: `add(row)` resolves the new id, `addMany(rows)` the ids (any number, written 1,000 at a time), `update(id, patch)` changes only the given fields (patch may be `row => patch`), `remove(id)` offers Undo, `clear()` empties the table with no undo, so ask with confirmAction first. They never throw: on failure the person already saw why, and they resolve null or false. `rows` refreshes by itself after every change, also in other windows.",
+    "- Totals: `useTotals(name, {where?, search?, groupBy?, period?, sum?: [numberFields]})` -> {count, sums, groups:[{key, count, sums}]}. Never add up `rows` in the browser: they are one page. `sum` adds stored number fields, so keep a derived amount (value = quantity * price) as its own field and set it in the same add or update as its parts. A group's key is the field's value (null when empty); `period` ('day'|'month'|'year') groups a date field with keys 'YYYY-MM-DD', 'YYYY-MM' or 'YYYY'. Groups are ordered by key, at most 500 (`more` says there were more). Before the table exists every total is 0.",
+    '- Pass `seed` next to `fields`: its rows are added only when the table is created, never again. `find(query)` reads another page or filter without rendering it, for example to export every row page by page.',
     '- Limits: 100 MB per app, 20 tables, 60 fields per table, 64 KB per row. Keep files out of rows.',
   ].join('\n'),
   aliases: {
