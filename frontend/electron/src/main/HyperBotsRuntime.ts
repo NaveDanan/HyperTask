@@ -234,6 +234,8 @@ const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
 const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
 const STOPPED_BEFORE_SAVE = 'Stopped before saving; no file was created.';
+/** The owner's step limit ends a run before the agent's own limits do; the run-end message words it as a limit. */
+const STEP_LIMIT_REACHED = 'Reached the step limit (';
 /**
  * HyperTask's own words for a run that ended without its answer (English; the renderer shows them in the owner's language
  * from `runEnd`). Never the model's draft: a failed rewrite must not read as success. No Continue: the chat has no such control.
@@ -2203,7 +2205,7 @@ export class HyperBotsRuntime {
         scanned = run.transcript.length;
         // Retain the existing hard limit until the continuation/report milestone changes its presentation.
         const last = run.transcript.at(-1);
-        if (state.steps >= stepLimit && last?.role !== 'assistant') return { kind: 'failed', error: 'Reached the step limit (' + stepLimit + ').' + (stepLimit < HYPER_BOTS_STEP_LIMIT.max ? ' You can raise it in Hyper-Bot settings.' : '') };
+        if (state.steps >= stepLimit && last?.role !== 'assistant') return { kind: 'failed', error: STEP_LIMIT_REACHED + stepLimit + ').' + (stepLimit < HYPER_BOTS_STEP_LIMIT.max ? ' You can raise it in Hyper-Bot settings.' : '') };
       },
       dispatch: async (pending, _ctx, step) => {
         const last = run.transcript.at(-1);
@@ -2251,7 +2253,7 @@ export class HyperBotsRuntime {
     if (outcome.kind === 'final') await this.reply(run, outcome.text);
     else if (outcome.kind === 'failed') {
       const error = this.withOfficeModelFailure(runId, outcome.error);
-      await this.endRun(runId, error, error === outcome.error ? 'other' : 'noModelAnswer');
+      await this.endRun(runId, error, error !== outcome.error ? 'noModelAnswer' : error.startsWith(STEP_LIMIT_REACHED) ? 'limit' : 'other');
     } else if (outcome.kind === 'budget') await this.endRun(runId, this.withOfficeModelFailure(runId, hyperBotLimitText(outcome.limit)), outcome.limit === 'guard' ? 'failedSteps' : 'limit');
   }
 
@@ -2938,7 +2940,8 @@ export class HyperBotsRuntime {
     const { artifacts, attachments } = await this.replyFiles(run, '', this.deps.workspace);
     const saved = artifacts.length + attachments.length > 0;
     if (!saved && (cause === 'stopped' || cause === 'other')) return;
-    if (this.stopped || this.store.currentBotInstance(run.botId) !== run.botInstance) return;
+    // An edit or a reset may have removed the run meanwhile.
+    if (this.stopped || !this.store.getRun(run.id) || this.store.currentBotInstance(run.botId) !== run.botInstance) return;
     const trigger = this.store.getMessage(run.triggerMessageId);
     const { message, created } = this.store.addMessage({
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text: hyperBotRunEndText(cause, saved),

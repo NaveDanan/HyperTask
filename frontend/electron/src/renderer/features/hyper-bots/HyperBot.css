@@ -160,9 +160,9 @@
 [data-hyper-bot] .bubble.is-user { background: linear-gradient(180deg, var(--hb-highlight) 0%, var(--hb-highlight) 100%), var(--hb-bot-bubble, var(--hb-bubble-user)); color: var(--hb-highlight); }
 [data-hyper-bot] .bubble__plain { white-space: pre-wrap; text-align: start; }
 [data-hyper-bot] .bubble__plain[dir='auto'] { unicode-bidi: plaintext; }
-[data-hyper-bot] .hb-run-end { text-align: start; unicode-bidi: plaintext; }
-[data-hyper-bot] .hb-run-end p { margin: 0; }
+[data-hyper-bot] .hb-run-end { margin: 0; text-align: start; unicode-bidi: plaintext; }
 [data-hyper-bot] .hb-run-end__details { margin-top: 4px; font-size: .85em; color: var(--hb-text-secondary); }
+[data-hyper-bot] .hb-run-end__details p { margin: 0; }
 [data-hyper-bot] .hb-run-end__details summary { cursor: pointer; width: fit-content; }
 [data-hyper-bot] .bubble-wrap.has-openui {
   display: grid;
