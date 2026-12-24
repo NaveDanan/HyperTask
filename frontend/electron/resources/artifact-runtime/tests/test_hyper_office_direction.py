@@ -1,0 +1,690 @@
+"""Hebrew written into Word and PowerPoint is right-to-left with Hebrew proofing.
+
+Word proofs a run with w:lang/@w:bidi only when the run has w:rtl (or w:cs); otherwise it uses
+w:lang/@w:val. These synthetic fixtures check the markup that Word reads.
+"""
+
+from zipfile import ZipFile
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import parse_xml
+from lxml import etree
+from pptx import Presentation
+
+from artifact_runtime.common.hyper_office import hyper_replace_office_text
+from artifact_runtime.common.hyper_office_blocks import (
+    hyper_apply_office_blocks,
+    hyper_office_blocks,
+)
+from artifact_runtime.common.hyper_office_direction import hyper_resolve_classes
+from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
+from artifact_runtime.documents.build import build_document
+from artifact_runtime.documents.edit import replace_text
+from artifact_runtime.presentations.build import build_deck
+from artifact_runtime.presentations.edit import add_slides
+from artifact_runtime.specs import DocumentSpec, PresentationSpec, SlideSpec
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+HE = "he-IL"
+
+
+def _part(path, name="word/document.xml"):
+    with ZipFile(path) as archive:
+        return etree.fromstring(archive.read(name))
+
+
+def _paragraphs(root):
+    return [p for p in root.iter(W + "p") if "".join(t.text or "" for t in p.iter(W + "t"))]
+
+
+def _runs(paragraph):
+    """(text, rtl, lang val, lang bidi, rPr element) for each text run."""
+    result = []
+    for run in paragraph.iter(W + "r"):
+        text = "".join(t.text or "" for t in run.iter(W + "t"))
+        if not text:
+            continue
+        rpr = run.find(W + "rPr")
+        rtl = None if rpr is None else rpr.find(W + "rtl")
+        lang = None if rpr is None else rpr.find(W + "lang")
+        result.append(
+            (
+                text,
+                rtl is not None and rtl.get(W + "val") not in ("0", "false"),
+                None if lang is None else lang.get(W + "val"),
+                None if lang is None else lang.get(W + "bidi"),
+                rpr,
+            )
+        )
+    return result
+
+
+def _bidi(paragraph):
+    node = paragraph.find(f"{W}pPr/{W}bidi")
+    return None if node is None else node.get(W + "val") not in ("0", "false")
+
+
+def _letter(path):
+    doc = Document()
+    heading = doc.add_paragraph()
+    heading.add_run("Dear RECIPIENT NAME,").bold = True
+    body = doc.add_paragraph()
+    body.add_run("Meeting notes for ")
+    body.add_run("ACME").italic = True
+    address = doc.add_paragraph()
+    for text in ("CITY", " ", "ZIP"):
+        address.add_run(text)
+    doc.add_paragraph("Untouched closing line.")
+    doc.save(path)
+    return path
+
+
+def test_hebrew_over_english_is_right_to_left_with_hebrew_proofing(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Dear RECIPIENT NAME,": "שלום דוד,"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    ((text, rtl, val, bidi, rpr),) = _runs(paragraph)
+    assert (text, rtl, val, bidi) == ("שלום דוד,", True, HE, HE)
+    # A right-to-left run shows bCs and szCs: the visible bold carries across.
+    assert rpr.find(W + "b") is not None and rpr.find(W + "bCs") is not None
+    assert _bidi(paragraph) is True
+    # Word reads rPr and pPr properties in schema order.
+    assert [child.tag.split("}")[1] for child in rpr] == ["b", "bCs", "rtl", "lang"]
+    with ZipFile(source) as a, ZipFile(out) as b:
+        assert [n for n in a.namelist() if a.read(n) != b.read(n)] == ["word/document.xml"]
+    assert Document(out).paragraphs[-1].text == "Untouched closing line."
+
+
+def test_mixed_hebrew_latin_and_numbers_split_into_proofed_runs(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    original = _part(source)
+    replace_text(source, {"Meeting notes for ": "פגישה עם David ב-14:00 עבור "}, out)
+    paragraph = _paragraphs(_part(out))[1]
+    runs = [(text, rtl, val) for text, rtl, val, _, _ in _runs(paragraph)]
+    assert runs == [
+        ("פגישה עם ", True, HE),
+        ("David", False, None),
+        (" ב-14:00 עבור ", True, HE),
+        ("ACME", False, None),
+    ]
+    # The untouched italic run keeps its exact properties.
+    before = etree.tostring(_paragraphs(original)[1].findall(W + "r")[1])
+    after = etree.tostring(paragraph.findall(W + "r")[-1])
+    assert before == after
+    assert _bidi(paragraph) is True
+    assert Document(out).paragraphs[1].text == "פגישה עם David ב-14:00 עבור ACME"
+
+
+def test_untouched_spaces_and_digits_between_hebrew_join_it(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    replace_text(source, {"CITY ZIP": "תל אביב 6100000"}, out)
+    runs = _runs(_paragraphs(_part(out))[2])
+    assert "".join(run[0] for run in runs) == "תל אביב 6100000"
+    assert all(rtl and val == HE for _, rtl, val, _, _ in runs)
+
+
+def test_mostly_english_paragraph_stays_left_to_right(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Meeting notes for ": "Meeting notes, סיכום, for "}, out)
+    paragraph = _paragraphs(_part(out))[1]
+    assert _bidi(paragraph) is None
+    runs = [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)]
+    # Between Latin and Hebrew, spaces and punctuation follow the left-to-right paragraph.
+    assert runs == [("Meeting notes, ", False), ("סיכום", True), (", for ", False), ("ACME", False)]
+
+
+def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
+    doc = Document()
+    doc.add_paragraph("PLACEHOLDER")
+    if styles:
+        doc.styles.element.append(parse_xml(styles))
+    doc.save(path)
+    with ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["word/document.xml"] = files["word/document.xml"].replace(
+        b"<w:p><w:r><w:t>PLACEHOLDER</w:t></w:r></w:p>",
+        (
+            f"<w:p><w:pPr>{paragraph_properties}</w:pPr><w:r><w:rPr>{run_properties}</w:rPr>"
+            "<w:t>שלום עולם</w:t></w:r></w:p>"
+        ).encode(),
+    )
+    with ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_english_over_hebrew_is_proofed_as_english_again(tmp_path):
+    source = _hebrew_document(
+        tmp_path / "hebrew.docx",
+        '<w:bCs/><w:szCs w:val="28"/><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"שלום עולם": "Hello world"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    ((text, rtl, val, bidi, rpr),) = _runs(paragraph)
+    assert (text, rtl, val) == ("Hello world", False, None)
+    assert bidi == HE  # Harmless: Word reads it only for right-to-left runs.
+    # The bold and size the Hebrew showed (bCs, szCs) carry over to the Latin run.
+    assert rpr.find(W + "b") is not None
+    assert rpr.find(W + "sz").get(W + "val") == "28"
+    assert _bidi(paragraph) is None
+
+
+def test_english_over_a_hebrew_style_overrides_it(tmp_path):
+    style = (
+        f'<w:style {NS} w:type="character" w:styleId="HebrewText"><w:name w:val="Hebrew Text"/>'
+        '<w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr></w:style>'
+    )
+    source = _hebrew_document(
+        tmp_path / "styled.docx", '<w:rStyle w:val="HebrewText"/>', styles=style
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"שלום עולם": "Hello world"}, out)
+    ((_, rtl, val, _, rpr),) = _runs(_paragraphs(_part(out))[0])
+    assert rpr.find(W + "rtl").get(W + "val") == "0"
+    assert (rtl, val) == (False, "en-US")
+
+
+def test_framed_paragraph_keeps_its_direction(tmp_path):
+    source = _hebrew_document(
+        tmp_path / "framed.docx", "", paragraph_properties='<w:framePr w:wrap="around"/>'
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"שלום עולם": "ברוכים הבאים"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert _bidi(paragraph) is None
+    assert all(rtl and val == HE for _, rtl, val, _, _ in _runs(paragraph))
+
+
+def test_neutral_resolution_follows_the_paragraph_between_directions():
+    written = [("Call ב-14:00, then David.", [True] * 25, True)]
+    assert hyper_resolve_classes(written, rtl=False) == [
+        [("lat", "Call "), ("he", "ב-14:00"), ("lat", ", then David.")]
+    ]
+    assert hyper_resolve_classes(written, rtl=True) == [
+        [("lat", "Call"), ("he", " ב-14:00, "), ("lat", "then David"), ("he", ".")]
+    ]
+
+
+def test_template_rewrite_blocks_mark_hebrew_and_pass_the_structure_check(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    blocks = hyper_office_blocks(source, kind="docx")
+    target = next(b for b in blocks["blocks"] if b["text"] == "Dear RECIPIENT NAME,")
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": target["id"], "text": "שלום David,"}],
+        },
+        out,
+        kind="docx",
+    )
+    runs = [(text, rtl, val) for text, rtl, val, _, _ in _runs(_paragraphs(_part(out))[0])]
+    # Mostly Latin, so the space between the two follows the left-to-right paragraph.
+    assert runs == [("שלום", True, HE), (" David,", False, None)]
+    assert _structure(_part(source)) == _structure(_part(out))
+
+
+def test_new_documents_mark_hebrew(tmp_path):
+    spec = DocumentSpec.model_validate(
+        {
+            "title": "דוח רבעוני",
+            "blocks": [
+                {"type": "heading", "text": "סיכום Q3"},
+                {"type": "paragraph", "text": "הכנסות של 1,200 ש״ח מ-ACME."},
+                {"type": "paragraph", "text": "English stays as it is."},
+            ],
+        }
+    )
+    path = tmp_path / "new.docx"
+    build_document(spec, path)
+    paragraphs = {
+        "".join(t.text or "" for t in p.iter(W + "t")): p for p in _paragraphs(_part(path))
+    }
+    heading = paragraphs["סיכום Q3"]
+    assert _bidi(heading) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(heading)] == [
+        ("סיכום ", True),
+        ("Q3", False),
+    ]
+    body = paragraphs["הכנסות של 1,200 ש״ח מ-ACME."]
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(body)] == [
+        ("הכנסות של 1,200 ש״ח מ-", True),
+        ("ACME", False),
+        (".", True),
+    ]
+    english = paragraphs["English stays as it is."]
+    assert _bidi(english) is None and not any(run[1] for run in _runs(english))
+
+
+def _deck(path):
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "Quarterly Review"
+    body = slide.placeholders[1].text_frame
+    body.text = "Meeting with the team"
+    body.add_paragraph().text = "Budget approved"
+    deck.save(path)
+    return path
+
+
+def _slide_paragraphs(path, name="ppt/slides/slide1.xml"):
+    root = _part(path, name)
+    return [p for p in root.iter(A + "p") if "".join(t.text or "" for t in p.iter(A + "t"))]
+
+
+def _drawing_runs(paragraph):
+    return [
+        (
+            "".join(t.text or "" for t in run.iter(A + "t")),
+            None if run.find(A + "rPr") is None else run.find(A + "rPr").get("lang"),
+        )
+        for run in paragraph.iter(A + "r")
+    ]
+
+
+def test_powerpoint_hebrew_gets_hebrew_proofing_and_right_to_left(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(
+        source,
+        {"Quarterly Review": "סקירה רבעונית", "Meeting with the team": "פגישה עם David ב-14:00"},
+        out,
+        kind="pptx",
+    )
+    title, bullet, untouched = _slide_paragraphs(out)
+    assert _drawing_runs(title) == [("סקירה רבעונית", HE)]
+    # The title is centred by the master; centred text stays centred.
+    assert title.find(A + "pPr").get("rtl") == "1" and title.find(A + "pPr").get("algn") is None
+    assert _drawing_runs(bullet) == [("פגישה עם ", HE), ("David", None), (" ב-14:00", HE)]
+    # PowerPoint alignment is physical: the inherited left alignment mirrors to the right.
+    assert (bullet.find(A + "pPr").get("rtl"), bullet.find(A + "pPr").get("algn")) == ("1", "r")
+    assert untouched.find(A + "pPr") is None
+
+
+def test_powerpoint_english_over_hebrew(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    hebrew = tmp_path / "hebrew.pptx"
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(
+        source, {"Meeting with the team": "פגישה עם הצוות"}, hebrew, kind="pptx"
+    )
+    hyper_replace_office_text(hebrew, {"פגישה עם הצוות": "Team meeting"}, out, kind="pptx")
+    bullet = _slide_paragraphs(out)[1]
+    assert _drawing_runs(bullet) == [("Team meeting", "en-US")]
+    assert (bullet.find(A + "pPr").get("rtl"), bullet.find(A + "pPr").get("algn")) == ("0", "l")
+
+
+def test_new_and_added_slides_mark_hebrew(tmp_path):
+    spec = PresentationSpec.model_validate(
+        {
+            "title": "Review",
+            "slides": [
+                {
+                    "layout": "bullets",
+                    "title": "סיכום",
+                    "bullets": [{"text": "Owner per exception"}],
+                }
+            ],
+        }
+    )
+    path = tmp_path / "deck.pptx"
+    build_deck(spec, path)
+    langs = {text: lang for p in _slide_paragraphs(path) for text, lang in _drawing_runs(p)}
+    assert langs["סיכום"] == HE and langs["Owner per exception"] != HE
+    with ZipFile(path) as archive:
+        before = archive.read("ppt/slides/slide1.xml")
+    add_slides(
+        path,
+        [
+            SlideSpec.model_validate(
+                {"layout": "quote", "quote": "פחות תיקים חסרים", "attribution": "Shift lead"}
+            )
+        ],
+    )
+    with ZipFile(path) as archive:
+        names = [n for n in archive.namelist() if n.startswith("ppt/slides/slide")]
+    added = [n for n in names if n != "ppt/slides/slide1.xml"]
+    langs = {
+        text: lang for p in _slide_paragraphs(path, added[0]) for text, lang in _drawing_runs(p)
+    }
+    assert langs["פחות תיקים חסרים"] == HE
+    with ZipFile(path) as archive:
+        assert archive.read("ppt/slides/slide1.xml") == before  # Only the new slide is marked.
+
+
+def test_centred_english_paragraph_keeps_its_alignment(tmp_path):
+    path = tmp_path / "centred.docx"
+    doc = Document()
+    doc.add_paragraph("Centred title").alignment = WD_ALIGN_PARAGRAPH.CENTER
+    doc.save(path)
+    out = tmp_path / "out.docx"
+    replace_text(path, {"Centred title": "כותרת ממורכזת"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert _bidi(paragraph) is True
+    assert paragraph.find(f"{W}pPr/{W}jc").get(W + "val") == "center"
+
+
+def _english_paragraph(path, xml):
+    doc = Document()
+    doc.add_paragraph("PLACEHOLDER")
+    doc.save(path)
+    with ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["word/document.xml"] = files["word/document.xml"].replace(
+        b"<w:p><w:r><w:t>PLACEHOLDER</w:t></w:r></w:p>", xml.encode()
+    )
+    with ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_untouched_hebrew_in_an_edited_run_keeps_its_formatting(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "mixed.docx", "<w:p><w:r><w:t>English שלום עולם וכל</w:t></w:r></w:p>"
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"English": "Hello"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
+        ("Hello שלום עולם וכל", False)
+    ]
+    assert _bidi(paragraph) is None
+
+
+def test_signed_and_percent_numbers_and_brackets_display_in_order(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {"Dear RECIPIENT NAME,": "טלפון +972-3-555-1234 מכירות (Q3) עלו 12.5% השנה"},
+        out,
+    )
+    paragraph = _paragraphs(_part(out))[0]
+    assert _bidi(paragraph) is True
+    # In a right-to-left run Word moves a sign or percent to the other end of the number.
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
+        ("טלפון ", True),
+        ("+972-3-555-1234", False),
+        (" מכירות (", True),
+        ("Q3", False),
+        (") עלו ", True),
+        ("12.5%", False),
+        (" השנה", True),
+    ]
+
+
+def test_written_hebrew_is_proofed_in_a_no_proofing_placeholder(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "placeholder.docx",
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Name]</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[Name]": "דוד כהן"}, out)
+    ((_, rtl, val, _, rpr),) = _runs(_paragraphs(_part(out))[0])
+    assert (rtl, val) == (True, HE) and rpr.find(W + "noProof") is None
+
+
+def test_english_written_into_an_arabic_paragraph_keeps_it_right_to_left(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "arabic.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>العربية TITLE</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"TITLE": "Test"}, out)
+    assert _bidi(_paragraphs(_part(out))[0]) is True
+
+
+def test_language_written_with_a_closing_tag(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "closed.docx",
+        '<w:p><w:r><w:rPr><w:lang w:val="en-US"></w:lang></w:rPr><w:t>Name</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Name": "שם"}, out)
+    ((_, rtl, val, bidi, _),) = _runs(_paragraphs(_part(out))[0])
+    assert (rtl, val, bidi) == (True, HE, HE)
+
+
+def test_structure_check_still_sees_bold_and_size_changes():
+    before = parse_xml(
+        f'<w:p {NS}><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>x</w:t></w:r></w:p>'
+    )
+    after = parse_xml(f'<w:p {NS}><w:r><w:rPr><w:sz w:val="60"/></w:rPr><w:t>x</w:t></w:r></w:p>')
+    marked = parse_xml(
+        f'<w:p {NS}><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:b/><w:bCs/><w:sz w:val="22"/>'
+        '<w:szCs w:val="22"/><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t>x</w:t></w:r></w:p>'
+    )
+    reference = _structure(before)
+    assert _structure(after) != reference
+    assert _structure(marked) == _structure(
+        parse_xml(f'<w:p {NS}><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>x</w:t></w:r></w:p>')
+    )
+
+
+def test_powerpoint_mirrored_alignment_passes_the_structure_check(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(
+        source,
+        {"Quarterly Review": "סקירה רבעונית", "Meeting with the team": "שלום עולם"},
+        out,
+        kind="pptx",
+    )
+    name = "ppt/slides/slide1.xml"
+    with ZipFile(source) as archive:
+        styles = hyper_part_styles(archive, name)
+    assert _structure(_part(source, name), styles) == _structure(_part(out, name), styles)
+
+
+def test_powerpoint_line_break_keeps_hebrew_proofing(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(source, {"Meeting with the team": "שלום\nעולם"}, out, kind="pptx")
+    bullet = _slide_paragraphs(out)[1]
+    assert _drawing_runs(bullet) == [("שלום", HE), ("עולם", HE)]
+
+
+def test_untouched_signed_number_beside_written_hebrew_stays_left_to_right(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "phone.docx",
+        "<w:p><w:r><w:t>Call +972-3-555-1234</w:t></w:r>"
+        '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> or +1-555-0100</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Call": "התקשרו"}, out)
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(_paragraphs(_part(out))[0])] == [
+        ("התקשרו ", True),
+        ("+972-3-555-1234", False),
+        (" or +1-555-0100", False),
+    ]
+
+
+def test_signed_number_written_into_a_right_to_left_run_is_left_to_right(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "rtl.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/>"
+        '<w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t>[טלפון]</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[טלפון]": "+972-3-555-1234"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [("+972-3-555-1234", False)]
+    assert _bidi(paragraph) is True
+
+
+def test_written_english_beside_hebrew_is_proofed_in_a_no_proofing_placeholder(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "placeholder.docx",
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Name]</w:t></w:r></w:p>"
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Code]</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[Name]": "דוד DAVID כהן", "[Code]": "print"}, out)
+    hebrew, english = _paragraphs(_part(out))
+    assert all(rpr is None or rpr.find(W + "noProof") is None for *_, rpr in _runs(hebrew))
+    # English-only text keeps the template's proofing setting.
+    assert _runs(english)[0][4].find(W + "noProof") is not None
+
+
+def test_structure_check_compares_the_formatting_a_run_shows():
+    def structure(properties):
+        return _structure(
+            parse_xml(f"<w:p {NS}><w:r><w:rPr>{properties}</w:rPr><w:t>x</w:t></w:r></w:p>")
+        )
+
+    hebrew = structure('<w:bCs/><w:szCs w:val="28"/><w:rtl/><w:lang w:bidi="he-IL"/>')
+    # Losing bold or size on right-to-left text is a change.
+    assert structure('<w:szCs w:val="28"/><w:rtl/>') != hebrew
+    assert structure('<w:bCs/><w:szCs w:val="60"/><w:rtl/>') != hebrew
+    # The same bold and size moved to Latin text is not.
+    assert structure('<w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/>') == hebrew
+
+
+def test_digits_written_next_to_digits_in_another_run_share_its_direction(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "year.docx",
+        '<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/>'
+        "</w:rPr><w:t>16 בספטמבר 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>Date: 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"XX": "26"}, out)
+    hebrew, english = _paragraphs(_part(out))
+    # Word orders the digits of a left-to-right and a right-to-left run as two numbers.
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(hebrew)] == [
+        ("16 בספטמבר 20", True),
+        ("26", True),
+    ]
+    assert [(text, rtl, rpr) for text, rtl, _, _, rpr in _runs(english)] == [
+        ("Date: 20", False, None),
+        ("26", False, None),
+    ]
+
+
+def test_new_hebrew_paragraphs_keep_the_page_side_they_were_aligned_to(tmp_path):
+    spec = DocumentSpec.model_validate(
+        {
+            "title": "Letter",
+            "blocks": [
+                {"type": "paragraph", "text": "לכבוד דנה ברק,", "align": "right"},
+                {"type": "paragraph", "text": "שלום רב,", "align": "center"},
+                {"type": "paragraph", "text": "Dear Dana,", "align": "right"},
+            ],
+        }
+    )
+    path = tmp_path / "new.docx"
+    build_document(spec, path)
+    alignments = {
+        "".join(t.text or "" for t in p.iter(W + "t")): (
+            _bidi(p),
+            p.find(f"{W}pPr/{W}jc").get(W + "val"),
+        )
+        for p in _paragraphs(_part(path))
+    }
+    # In a right-to-left paragraph Word reads left and right as start and end.
+    assert alignments["לכבוד דנה ברק,"] == (True, "left")
+    assert alignments["שלום רב,"] == (True, "center")
+    assert alignments["Dear Dana,"] == (None, "right")
+
+
+def test_english_over_a_no_proofing_hebrew_run_is_proofed(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "hebrew.docx",
+        '<w:p><w:r><w:rPr><w:noProof/><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr>'
+        "<w:t>שלום</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"שלום": "Hello"}, out)
+    ((_, rtl, _, _, rpr),) = _runs(_paragraphs(_part(out))[0])
+    assert not rtl and rpr.find(W + "noProof") is None
+
+
+def test_direction_changes_keep_the_shown_formatting_for_the_structure_check(tmp_path):
+    cases = [
+        ('<w:sz w:val="22"/>', "Name", "שם"),
+        ('<w:szCs w:val="22"/><w:rtl/>', "שם", "Name"),
+        ('<w:bCs w:val="1"/><w:rtl/>', "שם", "Name"),
+    ]
+    for index, (properties, old, new) in enumerate(cases):
+        source = _english_paragraph(
+            tmp_path / f"{index}.docx",
+            f"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>{old}</w:t></w:r></w:p>",
+        )
+        out = tmp_path / f"{index}-out.docx"
+        replace_text(source, {old: new}, out)
+        assert _structure(_part(source)) == _structure(_part(out)), properties
+
+
+def _edit_part(path, name, edit):
+    with ZipFile(path) as archive:
+        files = {item: archive.read(item) for item in archive.namelist()}
+    files[name] = edit(files[name])
+    with ZipFile(path, "w") as archive:
+        for item, data in files.items():
+            archive.writestr(item, data)
+    return path
+
+
+def _text_box_deck(path, list_style):
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    slide.shapes.add_textbox(0, 0, 3000000, 500000).text_frame.text = "Name"
+    deck.save(path)
+    return _edit_part(
+        path,
+        "ppt/slides/slide1.xml",
+        lambda data: data.replace(b"<a:lstStyle/>", list_style.encode()),
+    )
+
+
+def test_powerpoint_text_box_list_style_alignment_is_kept(tmp_path):
+    name = "ppt/slides/slide1.xml"
+    for algn, expected in (("ctr", None), ("r", "l")):
+        source = _text_box_deck(
+            tmp_path / f"{algn}.pptx", f'<a:lstStyle><a:lvl1pPr algn="{algn}"/></a:lstStyle>'
+        )
+        out = tmp_path / f"{algn}-out.pptx"
+        hyper_replace_office_text(source, {"Name": "שלום"}, out, kind="pptx")
+        (paragraph,) = _slide_paragraphs(out)
+        assert (paragraph.find(A + "pPr").get("rtl"), paragraph.find(A + "pPr").get("algn")) == (
+            "1",
+            expected,
+        )
+        with ZipFile(source) as archive:
+            styles = hyper_part_styles(archive, name)
+        assert _structure(_part(source, name), styles) == _structure(_part(out, name), styles)
+
+
+def test_split_runs_keep_their_own_prefix(tmp_path):
+    main = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    source = _english_paragraph(
+        tmp_path / "prefix.docx", f'<w:p><x:r xmlns:x="{main}"><x:t>Name</x:t></x:r></w:p>'
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Name": "שלום David"}, out)
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(_paragraphs(_part(out))[0])] == [
+        ("שלום", True),
+        (" David", False),
+    ]
+
+
+def test_split_drawing_runs_follow_an_ascii_part_encoding(tmp_path):
+    source = _edit_part(
+        _deck(tmp_path / "deck.pptx"),
+        "ppt/slides/slide1.xml",
+        lambda data: data.replace(b'encoding="UTF-8"', b'encoding="us-ascii"', 1),
+    )
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(source, {"Meeting with the team": "שלום David"}, out, kind="pptx")
+    assert _drawing_runs(_slide_paragraphs(out)[1]) == [("שלום", HE), (" David", None)]

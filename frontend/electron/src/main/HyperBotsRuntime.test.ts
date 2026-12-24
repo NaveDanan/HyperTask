@@ -6,7 +6,10 @@ import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_REPLY_APPROVAL, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_LOADER } from '@shared/HyperBotsCoreTools';
-import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
+import { HyperBotsEngineError, HyperBotsOpenAIEngine, type HyperBotsAssistantMessage, type HyperBotsEngine } from './HyperBotsEngine';
+import type { HyperAgentSample, HyperAgentSampleInput } from './HyperAgentModel';
+import { HyperArtifactBridge } from './HyperArtifactBridge';
+import { hyperRewriteOffice } from './HyperOfficeRewrite';
 import { HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT, HYPER_BOTS_NO_TOOL, hyperBotHasEveryUpload, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HYPER_BOTS_EDIT_CHANGED, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
 import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, hyperBotCustomToolName } from './HyperBotSkillTools';
@@ -3146,4 +3149,224 @@ test('binds a newly saved identical bot-file template before rewrite approval wh
   expect(store.listApprovals().find(a=>a.toolCallId==='rewrite')?.args).toEqual({format:'pptx',action:'rewrite',templateId:'artifact-template-saved-reference',outputName:'generated.pptx',destination:'bot'});
   expect(edit.runs).toBe(1);await runtime.stop();
  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+// Replays the managed Office rewrite failures seen with a slow free model (docs/HYPER_BOT_FAILURES.md).
+describe('a managed Office rewrite whose model is slow or rate limited', () => {
+  const rewriteSettings = () => testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Fill the template.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]});
+  const rewrite = (id: string) => tools(call(id,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'out.docx',destination:'bot'}));
+  const planning = (input: { messages: HyperBotsChatMessage[] }) => String(input.messages[0]?.content).startsWith('Plan ALL requested');
+  /** The real rewrite, against a fake Office bridge, mapped to a tool error as the artifact tool does. */
+  const managedEdit = () => {
+    const edit = fakeTool('bot_artifact_edit','write');
+    edit.bind = async () => ({ destination: 'Bot folder', fingerprint: 'private', newFilesOnly: true });
+    const bridge = new HyperArtifactBridge();
+    vi.spyOn(bridge,'runArtifactCli').mockResolvedValue({ok:true as const,data:{ok:true,source_sha256:'source',render_backends:['test'],blocks:[{id:'b1',part:'word/document.xml',index:0,text:'RECIPIENT NAME',characters:14,body:true}]},stdout:'',stderr:'',exitCode:0});
+    edit.run = async (_args, signal, _fingerprint, options) => {
+      edit.runs++;
+      const directory = mkdtempSync(join(tmpdir(),'hyper-rewrite-runtime-'));
+      try { return await hyperRewriteOffice({bridge,source:'source.docx',output:join(directory,'out.docx'),directory,format:'docx',context:options!.officeRewrite!,signal}); }
+      catch (error) { signal.throwIfAborted(); throw new HyperBotsToolError('refused', (error as Error).message); }
+      finally { rmSync(directory,{recursive:true,force:true}); }
+    };
+    return edit;
+  };
+  /** Chat turns follow the script; the rewrite's own calls go to `rewriteCall`. */
+  const engineWith = (script: (c: Call, n: number) => Reply, rewriteCall: (input: HyperAgentSampleInput) => Promise<HyperAgentSample>) => {
+    // Only agent turns advance the script: background complete() calls (notes, learning) do not.
+    const chat = fakeEngine(script), rewrites: HyperAgentSampleInput[] = [];
+    let turns = 0;
+    const engine: HyperBotsEngine = { complete: chat.complete, async sample(input, signal) {
+      if (planning(input)) { rewrites.push(input); return rewriteCall(input); }
+      signal.throwIfAborted();
+      const message = script({ model: input.model, messages: input.messages, tools: input.tools }, ++turns);
+      if (message instanceof Error) throw message;
+      return { message, finish: message.tool_calls?.length ? 'tool_calls' : 'stop', incomplete: [] };
+    } };
+    return { engine, rewrites };
+  };
+  const slow = () => Promise.reject(new HyperBotsEngineError('The model endpoint did not finish its answer within 300 seconds.', null, { kind: 'timeout' }));
+
+  test('gets a chat turn\'s time and output room, and waits out a rate limit, through the real engine', async () => {
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    const rewriteRequests: Array<{ body: Record<string, unknown>; timeoutMs: unknown }> = [];
+    let chatTurns = 0;
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init!.body)) as { messages: Array<{ content: unknown }> };
+      const reply = (message: Record<string, unknown>) => Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', ...message } }] });
+      if (planning(body as { messages: HyperBotsChatMessage[] })) {
+        rewriteRequests.push({ body, timeoutMs: timeouts.mock.lastCall?.[0] });
+        if (rewriteRequests.length === 1) return new Response('{"error":"rate limited"}', { status: 429, headers: { 'retry-after-ms': '5' } });
+        return reply({ content: '{"targets":["b1"],"literals":[]}' });
+      }
+      return ++chatTurns === 1 ? reply({ content: null, tool_calls: [call('managed','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'out.docx',destination:'bot'})] })
+        : reply({ content: 'Done.' });
+    };
+    const engine = new HyperBotsOpenAIEngine({ endpoint: async () => ({ baseUrl: 'https://example.test/v1', apiKey: '', defaultModel: 'old-model' }), fetch });
+    const store = new HyperBotsStore(null), edit = fakeTool('bot_artifact_edit','write');
+    edit.bind = async () => ({ destination: 'Bot folder', fingerprint: 'private', newFilesOnly: true });
+    let answer: unknown;
+    edit.run = async (_args, signal, _fingerprint, options) => { edit.runs++; answer = await options!.officeRewrite!.complete('Plan ALL requested text changes.', '{}', signal); return { ok: true }; };
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model',statusSummarizer:false});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill my letter template for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      expect(answer).toBe('{"targets":["b1"],"literals":[]}');
+      expect(rewriteRequests).toHaveLength(2);
+      expect(rewriteRequests.map(r => r.timeoutMs)).toEqual([300_000, 300_000]);
+      const limit = rewriteRequests[0]!.body.max_completion_tokens;
+      expect(limit).toBeGreaterThan(1000); expect(limit).toBeLessThanOrEqual(16_000);
+      expect(store.listRuns()[0]!.status).toBe('done');
+    } finally { timeouts.mockRestore(); await runtime.stop(); }
+  });
+
+  test('a rewrite whose model never answers is reported as that, never as a failed validation or a used-up budget', async () => {
+    const edit = managedEdit();
+    const { engine, rewrites } = engineWith((_input, n) => n <= 3 ? rewrite('rewrite-' + n) : say('I could not finish the letter.'), slow);
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill my letter template for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      // Each rewrite asks the model once and retries its time-out once; the failure is never fed back as a writing correction.
+      expect(edit.runs).toBe(3);
+      expect(rewrites).toHaveLength(6);
+      expect(rewrites.every(r => r.timeoutMs === 300_000 && r.maxOutputTokens === 16_000)).toBe(true);
+      const errors = store.listApprovals().map(a => a.error);
+      expect(errors).toHaveLength(3);
+      for (const error of errors) {
+        expect(error).toMatch(/^The model endpoint failed during the managed Office rewrite, so no file was published\. This was a problem reaching the model, not a failed writing or layout check: The model endpoint did not finish its answer within 300 seconds\.$/);
+      }
+      const run = store.listRuns()[0]!;
+      expect(run.status).toBe('failed');
+      expect(run.error).toBe(errors[2]);
+    } finally { await runtime.stop(); }
+  }, 20_000);
+
+  test('a run that reaches its step limit after such a failure says what really happened', async () => {
+    const edit = managedEdit();
+    const { engine } = engineWith((_input, n) => n === 1 ? rewrite('rewrite-1') : say('I ran out of steps.'), slow);
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model',maxSteps:1});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill my letter template for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      const run = store.listRuns()[0]!;
+      expect(run.status).toBe('failed');
+      expect(run.error).toMatch(/(step limit|budget).*The model endpoint failed during the managed Office rewrite.*within 300 seconds/s);
+    } finally { await runtime.stop(); }
+  }, 20_000);
+
+  test.each([
+    ['length', /The model's answer was cut off before it was complete/],
+    ['content_filter', /The model's content filter blocked its answer/],
+  ] as const)('a %s answer ends the rewrite at once with what happened, not as a writing correction', async (finish, message) => {
+    const edit = managedEdit();
+    const { engine, rewrites } = engineWith((_input, n) => n === 1 ? rewrite('rewrite-1') : say('I could not finish the letter.'),
+      async () => ({ message: { role: 'assistant', content: finish === 'length' ? '{"targets":["b' : null }, finish, incomplete: [] }));
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill my letter template for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      expect(rewrites).toHaveLength(1);
+      const [approval] = store.listApprovals();
+      expect(approval!.error).toMatch(/^The model endpoint failed during the managed Office rewrite, so no file was published\. /);
+      expect(approval!.error).toMatch(message);
+      expect(store.listRuns()[0]!.error).toBe(approval!.error);
+    } finally { await runtime.stop(); }
+  });
+
+  test('a run that reaches its step limit names an earlier output the model could not finish, even after another output was saved', async () => {
+    const edit = managedEdit();
+    const word = edit.run;
+    // The PowerPoint copy is saved; the Word copy never gets an answer from the model.
+    edit.run = async (args, signal, fingerprint, options) => (args as { format?: string }).format === 'pptx' ? (edit.runs++, { ok: true }) : word(args, signal, fingerprint, options);
+    const { engine } = engineWith((_input, n) => n === 1 ? rewrite('rewrite-word')
+      : n === 2 ? tools(call('rewrite-slides','bot_artifact_edit',{format:'pptx',action:'rewrite',inputName:'source.pptx',outputName:'out.pptx',destination:'bot'}))
+      : say('I ran out of steps.'), slow);
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model',maxSteps:2});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill my letter template and my slide template for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      expect(store.listApprovals().map(a => a.status)).toEqual(['failed', 'done']);
+      expect(store.listRuns()[0]!.error).toMatch(/(step limit|budget).*The model endpoint failed during the managed Office rewrite.*within 300 seconds/s);
+    } finally { await runtime.stop(); }
+  }, 20_000);
+
+  test('a saved copy of one input does not hide the model failure of another input without an output name', async () => {
+    const edit = managedEdit();
+    const word = edit.run;
+    edit.run = async (args, signal, fingerprint, options) => (args as { inputName?: string }).inputName === 'saved.docx' ? (edit.runs++, { ok: true }) : word(args, signal, fingerprint, options);
+    const copy = (id: string, inputName: string) => tools(call(id,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName,destination:'bot'}));
+    const { engine } = engineWith((_input, n) => n === 1 ? copy('rewrite-lost', 'lost.docx') : n === 2 ? copy('rewrite-saved', 'saved.docx') : say('Both letters are ready.'), slow);
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill both of my letter templates for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      expect(store.listApprovals().map(a => a.status)).toEqual(['failed', 'done']);
+      expect(store.listRuns()[0]!.error).toMatch(/^Successfully validated files remain in their destination\. The model endpoint failed during the managed Office rewrite.*within 300 seconds/s);
+    } finally { await runtime.stop(); }
+  }, 20_000);
+
+  test('a run stopped while it waits out a rate limit stops at once', async () => {
+    const edit = managedEdit();
+    const { engine, rewrites } = engineWith((_input, n) => n === 1 ? rewrite('rewrite-1') : say('Done.'),
+      () => Promise.reject(new HyperBotsEngineError('The model endpoint returned HTTP 429: rate limited', 429, { kind: 'http', retryAfterMs: 600_000 })));
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      const post = await runtime.post({roomId:'dm-scout',text:'Fill my letter template for Erin Watts.',clientMessageId:randomUUID()});
+      await vi.waitFor(() => expect(rewrites).toHaveLength(1));
+      const started = Date.now();
+      await runtime.stopRun(post.runs[0]!.id);
+      await runtime.idle();
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(rewrites).toHaveLength(1);
+      expect(store.listRuns()[0]!.status).not.toBe('done');
+    } finally { await runtime.stop(); }
+  });
+});
+
+// N29: a managed rewrite publishes only after validation, so a Stop before its save step saved nothing.
+describe.each([
+ ['stops when its signal aborts', false, false],
+ ['keeps running after Stop', true, false],
+ ['had reached its save step', true, true],
+] as const)('Stop during an Office rewrite that %s', (_label, ignoresAbort, reachedSave) => {
+ test(reachedSave ? 'stays unknown' : 'is failed and says nothing was saved', async () => {
+  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+  let release!:()=>void;
+  edit.run=async(_args,signal,_fingerprint,options)=>{
+   edit.runs++;
+   if(reachedSave)options?.beforeFileWrite?.();
+   await new Promise<void>((resolve,reject)=>{release=resolve;if(!ignoresAbort)signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true});});
+   return {ok:true};
+  };
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('managed','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'out.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+  runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the reference.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+  const post=await runtime.post({roomId:'dm-scout',text:'Rewrite the Word reference.',clientMessageId:randomUUID()});
+  await vi.waitFor(()=>expect(store.listApprovals()[0]?.status).toBe('executing'),{timeout:10000});
+  await runtime.stopRun(post.runs[0]!.id);
+  const approval=store.listApprovals()[0]!;
+  if(reachedSave){
+   expect(approval.status).toBe('unknown');
+  } else {
+   expect(approval).toMatchObject({status:'failed',error:'Stopped before saving; no file was created.'});
+   expect(approval.result).toContain('no file was created');
+  }
+  release();await runtime.idle();
+  expect(store.listApprovals()[0]?.status).toBe(reachedSave?'unknown':'failed');
+  await runtime.stop();
+ }, 15000);
 });

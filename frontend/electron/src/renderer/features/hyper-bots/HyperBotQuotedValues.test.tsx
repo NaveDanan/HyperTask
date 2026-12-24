@@ -82,7 +82,7 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
   });
 
   it('isolates the quoted values of a reasoning block, line by line', () => {
-    const thought = { id: 't', step: 1, text: `Replacements:\n- ${bullet}\n**"דנה כהן" → "Dana 2"**\n"**12 במרץ 20XX**" → "8 ביוני 2027"`, startedAt: 0, durationMs: 1000, streaming: false };
+    const thought = { id: 't', step: 1, text: `Replacements:\n- ${bullet}\n**"דנה כהן" → "Dana 2"**\n"**12 במרץ 20XX**" → "8 ביוני 2027"`, startedAt: 0, streaming: true };
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(<HyperBotThoughtBlock thought={thought} />);
     const lines = [...container.querySelectorAll('[data-hyper-line]')];
@@ -92,6 +92,10 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
     expect(isolates(container)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl'], ['"דנה כהן"', 'rtl'], ['"Dana 2"', 'ltr'], ['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
     expect([...lines[2]!.querySelectorAll('strong')].map(node => node.textContent).join('')).toBe('"דנה כהן" → "Dana 2"');
     expect(lines[3]!.querySelector('bdi strong')?.textContent).toBe('12 במרץ 20XX');
+    // Finished reasoning folds to a one-line preview, which keeps its values in order too.
+    const folded = document.createElement('div');
+    folded.innerHTML = renderToStaticMarkup(<HyperBotThoughtBlock thought={{ id: 't', step: 1, text: bullet, startedAt: 0, durationMs: 1000, streaming: false }} />);
+    expect(isolates(folded.querySelector('.hb-cot-thought__preview')!)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
   });
 
   it('isolates the quoted values of an OpenBot owner message', () => {

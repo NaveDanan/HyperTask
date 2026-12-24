@@ -73,10 +73,11 @@ function HyperBotToolRow({
           args: item.args,
           status: item.status,
           error: item.error ?? approval?.error ?? undefined,
+          uncertain: approval?.status === 'unknown',
         },
         tr,
       ),
-    [item.tool, effectiveSummary, item.target, item.args, item.status, item.error, approval?.error, tr],
+    [item.tool, effectiveSummary, item.target, item.args, item.status, item.error, approval?.error, approval?.status, tr],
   );
 
   const destination = approval ? hyperBotApprovalDestination(approval, locale) : null;
@@ -143,7 +144,7 @@ function HyperBotToolRow({
           </span>
         )}
 
-        {formatted.category === 'edit' && (
+        {formatted.category === 'edit' && item.status === 'done' && approval?.status !== 'unknown' && (
           <Eye size={13} aria-hidden="true" className="hb-cot-row__eye" />
         )}
 
@@ -213,9 +214,15 @@ export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen 
   const running = tools.some(t => t.status === 'running');
 
   const headline = useMemo(() => {
-    const categories = tools.map(t => hyperBotFormatToolRow({ tool: t.tool, title: t.title, target: t.target, args: t.args, status: t.status }, tr).category);
-    return hyperBotToolGroupHeadline(categories, running, tr);
-  }, [tools, running, tr]);
+    // Steps that failed, were declined or have an unknown outcome did not surely explore, edit or run anything, so they
+    // do not name the group; steps still running name it in the present tense.
+    const category = (t: HyperAgentLiveTool) => hyperBotFormatToolRow({ tool: t.tool, title: t.title, target: t.target, args: t.args, status: t.status }, tr).category;
+    const done = tools.filter(t => t.status === 'done' && approvalsById.get(t.approvalId ?? '')?.status !== 'unknown').map(category);
+    const active = tools.filter(t => t.status === 'running').map(category);
+    if (!done.length && !active.length) return tr('hyperBots.cot.group.notCompleted');
+    const unfinished = new Set(active.filter(cat => !done.includes(cat)));
+    return hyperBotToolGroupHeadline([...done, ...active], running, tr, unfinished);
+  }, [tools, approvalsById, running, tr]);
 
   if (!tools.length) return null;
   const scrollable = tools.length > 8;
