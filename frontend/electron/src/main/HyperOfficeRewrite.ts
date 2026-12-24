@@ -125,8 +125,12 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   const left: string[]=[];
   // Hebrew joins ב or ל straight to the quote, with or without a hyphen or maqaf: "old" ב"new".
   const pairs=new Map<string,Set<string>>();
-  for (const match of selection.prefix.matchAll(/["“]([^"”]+)["”]\s*(?:[בל][-־]?|תהיה|יהיה|יהיו|with|to|->|→)\s*["“]([^"”]+)["”]/gi))
-    pairs.set(match[1],(pairs.get(match[1]) ?? new Set<string>()).add(match[2]));
+  // A bare ב also means "in" ("X" ב"section 3"), so it binds only after a replace verb in the same sentence.
+  for (const match of selection.prefix.matchAll(/["“]([^"”]+)["”]\s*([בל][-־]?|תהיה|יהיה|יהיו|with|to|->|→)\s*["“]([^"”]+)["”]/gi)) {
+    const sentence=selection.prefix.slice(0,match.index).split(/[.!?\n]/).at(-1) ?? '';
+    if (/^[בל]$/.test(match[2]) && !/החלף|החליפ|להחליף|שנה|שנו|לשנות|replace|change/i.test(sentence)) continue;
+    pairs.set(match[1],(pairs.get(match[1]) ?? new Set<string>()).add(match[3]));
+  }
   // One old text given two different new values ("PHONE NUMBER" twice) names no single line; the plan assigns each line by ID.
   const replace=new Map([...pairs].filter(([,values])=>values.size===1).map(([old,values])=>[old,[...values][0]]));
   const holders=(list: HyperOfficeBlock[],old: string)=>{
@@ -135,8 +139,10 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   };
   const changes=new Map<string,string[]>();
   for (const old of replace.keys()) {
-    for (const b of holders(selection.targets,old)) changes.set(b.id,[...(changes.get(b.id) ?? []),old]);
-    if (holders(available,old).some(b=>!selected.has(b.id))) left.push(old);
+    const found=holders(selection.targets,old);
+    for (const b of found) changes.set(b.id,[...(changes.get(b.id) ?? []),old]);
+    // The owner may scope a pair to one place ("in the opening paragraph only"), so one selected holder is enough.
+    if (!found.length && holders(available,old).length) left.push(old);
   }
   // All changes to one paragraph apply together to its source text, so a second pair never undoes the first.
   for (const b of selection.targets) {
@@ -163,6 +169,8 @@ const HYPER_SLOT_WORDS=new Set('NAME NAMES FIRST LAST FULL PHONE NUMBER TEL TELE
 const HYPER_SLOT_JOINERS=new Set(['AND','OR','OF','&']);
 const HYPER_SLOT_HINT=/\b(?:name|phone|number|e-?mail|address|street|city|town|zip|date|title|company|recipient|sender|signature|insert|enter|your)\b|שם|תאריך|טלפון|כתובת|נמען|שולח|חתימה|מיקוד|הכנס/i;
 const TERM=/[A-Za-z\p{N}]+(?:[-./][A-Za-z\p{N}]+)*/gu;
+/** A field-sized line such as a name, an address or a phone line. */
+const shortLine=(text: string)=>text.trim().split(/\s+/).length<=6;
 /**
  * The placeholder parts of a paragraph: capital slot words, XX in numbers ("20XX"), and bracketed or underlined blanks.
  * Real capital words such as "PVC" are not placeholders.
@@ -173,7 +181,9 @@ export function hyperOfficePlaceholders(text: string): string[] {
   {
     // Every word must name a field: "PVC CELL SAFETY REQUIREMENTS" is a heading, not a blank.
     const words=match[0].split(/\s+/).map(word=>word.replace(/[’']S?$/,''));
-    if (words.some(word=>HYPER_SLOT_WORDS.has(word)) && words.every(word=>HYPER_SLOT_WORDS.has(word) || HYPER_SLOT_JOINERS.has(word))) spans.push(match[0]);
+    // A lone field word ("the DATE column") is a blank only in a short line such as "Dear NAME,".
+    if (words.some(word=>HYPER_SLOT_WORDS.has(word)) && words.every(word=>HYPER_SLOT_WORDS.has(word) || HYPER_SLOT_JOINERS.has(word))
+      && (words.length>1 || shortLine(text))) spans.push(match[0]);
   }
   for (const match of text.matchAll(/(?<![\p{L}\p{N}])\p{N}*(?:X{2,}|x{2,})\p{N}*(?![\p{L}\p{N}])/gu)) spans.push(match[0]);
   for (const match of text.matchAll(/\[[^\]\n]{1,80}\]|<[^>\n]{1,80}>|\{[^}\n]{1,80}\}/g)) if (HYPER_SLOT_HINT.test(match[0])) spans.push(match[0]);
@@ -362,16 +372,22 @@ function proseErrors(block: HyperOfficeBlock, text: unknown, min: number, max: n
   // A placeholder, or a paragraph that now carries the owner's value, may be much shorter or longer than the source.
   const placeholders=placeholderTerms(block.text);
   const filled=ownerValuesIn(text,block.text,request);
-  const [low,high]=hyperOfficePlaceholders(block.text).length || filled.length ? [1,limit] : [min,Math.min(max,limit)];
+  // A longer paragraph that takes an owner value only widens by that value's length; it is not cut to a stub.
+  const widen=filled.reduce((sum,value)=>sum+value.length,0);
+  const [low,high]=hyperOfficePlaceholders(block.text).length || (filled.length && shortLine(block.text)) ? [1,limit]
+    : [Math.max(1,min-widen),Math.min(max+widen,limit)];
   if (text.length < low || text.length > high) errors.push(`The current text has ${text.length} characters. Required range: ${low}–${high}.`);
   const vocabularyMissing=(block.requiredVocabulary ?? []).filter(term=>!vocabularyPresent(term,text));
   if (vocabularyMissing.length) errors.push(`Use the exact original technical vocabulary, keeping its meaning: ${JSON.stringify(vocabularyMissing)}.`);
   // Placeholder words are never required. A source number may give way to a number the owner gave, and an identifier
   // ("PVC", "A12") to one the owner gave; real technical terms stay required when the owner gave nothing to replace them.
+  // Each new owner value replaces at most one dropped source value of its kind.
   const replaced=ownerTokensIn(text,block.text,request);
-  const newNumber=replaced.some(isNumber), newIdentifier=replaced.some(token=>!isNumber(token));
-  const missing = hyperOfficeTechnicalTerms(block.text).filter(token => !text.includes(token) && !placeholders.has(token)
-    && !(isNumber(token) ? newNumber : newIdentifier && /^[A-Z][A-Z\d]+$|\p{N}/u.test(token)));
+  const code=(token: string)=>!isNumber(token) && /^[A-Z][A-Z\d]+$|\p{N}/u.test(token);
+  const dropped=hyperOfficeTechnicalTerms(block.text).filter(token => !text.includes(token) && !placeholders.has(token));
+  const numbersOk=dropped.filter(isNumber).length<=replaced.filter(isNumber).length;
+  const codesOk=dropped.filter(code).length<=replaced.filter(token=>!isNumber(token)).length;
+  const missing=dropped.filter(token=>isNumber(token) ? !numbersOk : code(token) ? !codesOk : true);
   if (missing.length) errors.push(`Retain these exact source numbers/technical identifiers: ${JSON.stringify(missing)}.`);
   return errors;
 }
@@ -448,12 +464,16 @@ export async function hyperRewriteOffice(input: {
       if (typeof text!=='string' || text.length>4000 || !/[\p{L}\p{N}]/u.test(text)) return undefined;
       for (let at=selection.prefix.indexOf(text); at>=0; at=selection.prefix.indexOf(text,at+1)) {
         const before=selection.prefix.slice(0,at), after=selection.prefix.slice(at+text.length);
-        if (!/[\p{L}\p{N}]$/u.test(before) && !/^(?:[\p{L}\p{N}]|[-./,:]\p{N})/u.test(after)) return text;
+        if (/[\p{L}\p{N}]$/u.test(before) || /^(?:[\p{L}\p{N}]|[-./,:]\p{N})/u.test(after)) continue;
+        // Not cut out of a longer name: "Erin" from "Erin Watts", or "Watts" after a name that does not start the sentence.
+        if (/\p{L}$/u.test(text) && /^[ \t]+\p{Lu}\p{Ll}/u.test(after)) continue;
+        if (/^\p{Lu}/u.test(text) && /[^.!?:\n\s][ \t]+\p{Lu}\p{Ll}*[ \t]+$/u.test(before)) continue;
+        return text;
       }
       return undefined;
     };
     // A short line (a name, address or phone) or a blank may take a whole copied value; a sentence needs the part it replaces.
-    const field = (b: HyperOfficeBlock) => hyperOfficePlaceholders(b.text).length>0 || (b.text.trim().split(/\s+/).length<=6 && !/[.!?]\s*$/.test(b.text));
+    const field = (b: HyperOfficeBlock) => hyperOfficePlaceholders(b.text).length>0 || (shortLine(b.text) && !/[.!?]\s*$/.test(b.text));
     const ownerLiterals = new Map(selection.literal);
     for (let attempt=0; attempt<3 && !planned; attempt++) {
       // A rejected plan leaves nothing behind for the next attempt.
@@ -478,7 +498,8 @@ export async function hyperRewriteOffice(input: {
         const plannedLiterals = new Map(selection.literal);
         for (const item of plan.literals) {
           if (!record(item) || typeof item.id !== 'string' || !allowed.has(item.id)) throw new Error('A literal used an unselected block ID.');
-          if (selection.literal.has(item.id)) continue;
+          // A value that names its old text may also land in a paragraph a quoted pair already changed.
+          if (selection.literal.has(item.id) && item.sourceQuote === undefined) continue;
           const target = selection.targets.find(b=>b.id===item.id)!;
           // A value is either a quote by its q-number or text copied letter for letter from the owner's request.
           const copied = copiedValue(item.value);
@@ -492,13 +513,13 @@ export async function hyperRewriteOffice(input: {
             // The old part is a quote by its q-number or text copied from that paragraph.
             const old = selection.quotes.find(q=>q.id===item.sourceQuote)?.text ?? (typeof item.sourceQuote==='string' && item.sourceQuote.trim() ? item.sourceQuote : undefined);
             if (!old || !target.text.includes(old)) throw new Error('The old quote is absent from that block.');
-            plannedLiterals.set(item.id,target.text.split(old).join(quote.text));
+            const base = plannedLiterals.get(item.id) ?? target.text;
+            if (base.includes(old)) plannedLiterals.set(item.id,base.split(old).join(quote.text));
           } else plannedLiterals.set(item.id, quote.text);
         }
         const missingQuotes=selection.requiredQuotes.filter(id=> ![...plannedLiterals.values()].some(value=>value.includes(selection.quotes.find(q=>q.id===id)!.text)));
         if (missingQuotes.length) throw new Error(`Assign these exact destination quote IDs: ${missingQuotes.join(', ')}. Return q-numbers only, never new prose.`);
         selection.literal=plannedLiterals;
-        bindOwnerLiterals(selection,read.blocks);
         planned = true;
       } catch (error) { rethrowModelFailure(error); correction = error instanceof Error ? error.message : 'Invalid plan.'; }
     }
