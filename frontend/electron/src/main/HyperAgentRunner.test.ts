@@ -210,3 +210,42 @@ it('streams model calls with onThoughtDelta without wiring onDelta to spam note 
   expect(emitted.filter(e => e.kind === 'thought.delta').map(e => e.text)).toEqual(['Analyzing ', 'totals.']);
   expect(emitted.filter(e => e.kind === 'note')).toHaveLength(0);
 });
+
+// Replays ledger N8: a text answer held back by the open-plan notice never reached the owner, and the model was not told.
+it('tells the model its held answer was not shown, then posts it when only the plan changed after it', async () => {
+  const plan = (id: string) => ({ ...call(id, 'update_plan'), function: { name: 'update_plan', arguments: '{"plan":[{"step":"Report blocker","status":"completed"}]}' } });
+  const f = fixture((_r, n) => n === 1 ? say('The rewrite of letter.docx failed: the layout check rejected it.') : n === 2 ? tools([plan('p1')]) : say('I have reported the blocker.'));
+  await f.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Report blocker', status: 'in_progress' }] } });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'The rewrite of letter.docx failed: the layout check rejected it.\n\nI have reported the blocker.' });
+  const notice = f.checkpoint.items().find(m => m.role === 'user' && m.content.includes('still has open steps'));
+  expect(notice?.content).toContain('Your last message was not shown to the owner');
+
+  const again = fixture((_r, n) => n === 1 ? say('Draft report') : n === 2 ? tools([plan('p1')]) : say('Final report.\n\nDraft report'));
+  await again.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Report', status: 'in_progress' }] } });
+  expect(await again.run()).toEqual({ kind: 'final', text: 'Final report.\n\nDraft report' });
+});
+
+it('does not post the held answer when the model did more work after it', async () => {
+  const f = fixture((_r, n) => n === 1 ? say('Stale draft') : n === 2 ? tools([call('inspect')]) : say('Checked again: all fine.'));
+  await f.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Inspect', status: 'pending' }] } });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Checked again: all fine.' });
+  expect(f.dispatched.map(c => c.id)).toEqual(['inspect']);
+});
+
+it('keeps the apps open-plan notice free of the bot draft instructions', async () => {
+  const f = fixture(() => say('prose'), { apps: true });
+  f.profile.onStop = async () => ({ accept: false, update: { kind: 'notice', key: 'unfinished', text: 'Complete the work' } });
+  await f.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Build', status: 'in_progress' }] } });
+  await f.run();
+  const notice = f.checkpoint.items().find(m => m.role === 'user' && m.content.includes('still has open steps'));
+  expect(notice?.content).toContain('was not shown'); expect(notice?.content).not.toContain('the host shows that message');
+});
+
+// Replays ledger N21: the plan reminder arrived right after a failed step and pushed a retry of the same doomed call.
+it('does not send the plan reminder after a step whose calls all failed', async () => {
+  const f = fixture((_r, n) => n <= 3 ? tools([{ ...call('c' + n), function: { name: 'read', arguments: JSON.stringify({ page: n }) } }]) : say('The rewrite failed; I stopped there.'));
+  f.profile.dispatch = async calls => ({ outputs: calls.map(c => ({ role: 'tool', tool_call_id: c.id, content: c.id === 'c3' ? '{"error":"Rewrite rejected"}' : '{"ok":true}' })) });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'The rewrite failed; I stopped there.' });
+  expect(f.checkpoint.items().some(m => m.role === 'user' && m.content.includes('This task has several steps'))).toBe(false);
+  expect(f.checkpoint.state().planReminder).toBeUndefined();
+});

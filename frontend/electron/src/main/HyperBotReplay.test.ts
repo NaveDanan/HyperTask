@@ -21,7 +21,7 @@ import { HyperBotsStore, type HyperBotsChatMessage } from './HyperBotsStore';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
 
 type Turn = { name: string; args: unknown } | string;
-type Replay = { store: HyperBotsStore; workspace: HyperBotWorkspace; toolResults: unknown[]; modelCalls: number };
+type Replay = { store: HyperBotsStore; workspace: HyperBotWorkspace; toolResults: unknown[]; modelCalls: number; notices: string[] };
 
 const BOT = 'scribe';
 const scope = { kind: 'bot', botId: BOT } as const;
@@ -64,6 +64,8 @@ async function paragraphs(workspace: HyperBotWorkspace, name: string): Promise<s
 async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn[]): Promise<Replay> {
   const store = new HyperBotsStore(null);
   const toolResults: unknown[] = [];
+  // Host notices the model was sent, from the last model turn's messages.
+  const notices: string[] = [];
   let modelCalls = 0;
   const engine: HyperBotsEngine = {
     async complete(input) {
@@ -72,6 +74,7 @@ async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn
       if (!input.tools.length) throw new Error('This replay has no model for a managed rewrite.');
       const seen = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'tool');
       toolResults.splice(0, toolResults.length, ...seen.map(message => JSON.parse((message as { content: string }).content)));
+      notices.splice(0, notices.length, ...input.messages.flatMap((message: HyperBotsChatMessage) => message.role === 'user' && typeof message.content === 'string' && message.content.includes('<system-update>') ? [message.content] : []));
       const turn = turns[input.messages.filter((message: HyperBotsChatMessage) => message.role === 'assistant').length] ?? 'Done.';
       const message: HyperBotsAssistantMessage = typeof turn === 'string'
         ? { role: 'assistant', content: turn }
@@ -100,7 +103,7 @@ async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn
   } finally {
     await runtime.stop();
   }
-  return { store, workspace, toolResults, modelCalls };
+  return { store, workspace, toolResults, modelCalls, notices };
 }
 
 const edit = (args: Record<string, unknown>) => ({ name: 'bot_artifact_edit', args: { format: 'docx', destination: 'bot', ...args } });
@@ -193,5 +196,40 @@ describe('Hyper-Bot replay: exact replacement maps (F1)', () => {
     ]);
     expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.args).toEqual({ format: 'docx', action: 'rewrite', inputName: 'letter.docx', outputName: 'Dana.docx', destination: 'bot' });
     expect(workspace.list(BOT).map(file => file.name)).not.toContain('Dana.docx');
+  });
+});
+
+const plan = (steps: Array<[string, 'pending' | 'in_progress' | 'completed']>) => ({ name: 'update_plan', args: { plan: steps.map(([step, status]) => ({ step, status })) } });
+const botReplies = (run: Replay) => run.store.listMessages(`dm-${BOT}`).filter(message => message.author.kind === 'bot').map(message => message.text);
+
+describe('Hyper-Bot replay: plan card and held answers (N8, N21)', () => {
+  // Shaped like the recorded run: the model reports a blocker while a plan step is open, then marks the report done.
+  it('delivers the report held back by the open plan instead of only "I have reported the blocker"', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', ['CLIENT NAME', 'Dear CLIENT NAME,']);
+    const report = 'I could not finish: the layout check rejected the new letter, so nothing was saved.';
+    const run = await replay(workspace, 'Fill in the letter for Dana and return a Word file.', [
+      plan([['Edit letter', 'completed'], ['Report blocker', 'in_progress']]),
+      report,
+      plan([['Edit letter', 'completed'], ['Report blocker', 'completed']]),
+      'I have reported the blocker.',
+    ]);
+    expect(run.notices.some(text => text.includes('still has open steps') && text.includes('was not shown to the owner'))).toBe(true);
+    expect(botReplies(run)).toEqual([report + '\n\nI have reported the blocker.']);
+  });
+
+  it('does not push a plan right after a step that failed', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', ['CLIENT NAME', 'Dear CLIENT NAME,']);
+    const inspect = (name: string) => ({ name: 'bot_artifact_inspect', args: { name, action: 'extract' } });
+    const run = await replay(workspace, 'Read the letter twice and then the signed copy.', [
+      inspect('letter.docx'),
+      inspect('letter.docx'),
+      inspect('signed.docx'),
+      'The signed copy is not in the workspace.',
+    ]);
+    expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/error/i);
+    expect(run.notices.join('\n')).not.toContain('This task has several steps');
+    expect(botReplies(run)).toEqual(['The signed copy is not in the workspace.']);
   });
 });

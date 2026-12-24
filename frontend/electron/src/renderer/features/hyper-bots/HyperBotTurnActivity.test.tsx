@@ -612,3 +612,45 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     expect(cotCss).toContain('text-overflow: ellipsis');
   });
 });
+
+// Replays ledger N8: a failed run whose model marked every step done showed "3/3 steps" with a green ring.
+describe('HyperBotTurnActivity plan after a failed run', () => {
+  const workPlan = {
+    updatedAt: at,
+    plan: [
+      { step: 'Rewrite letter.docx', status: 'completed' as const },
+      { step: 'Report blocker', status: 'completed' as const },
+      { step: 'Check the result', status: 'in_progress' as const },
+    ],
+  };
+
+  it('says the run failed instead of showing the plan as done', () => {
+    stubEvents();
+    const { container } = mountActivity({ run: makeRun({ status: 'failed', error: 'Rewrite rejected', workPlan }) });
+    const pill = container.querySelector<HTMLButtonElement>('.hb-cot-steps-pill')!;
+    expect(pill.textContent).toBe('Run failed · 2/3 steps');
+    expect(container.querySelector('.hb-cot-ring')!.classList.contains('is-failed')).toBe(true);
+    act(() => pill.click());
+    const card = container.querySelector('.hyper-agent-plan')!;
+    expect(card.getAttribute('data-outcome')).toBe('failed');
+    expect(card.textContent).toContain('steps marked done may not have happened');
+    expect(card.querySelector('[data-slot="spinner"]')).toBeNull();
+  });
+
+  it('keeps the plain count for a finished or owner-stopped run', () => {
+    stubEvents();
+    const { container, render } = mountActivity({ run: makeRun({ status: 'done', workPlan }) });
+    expect(container.querySelector('.hb-cot-steps-pill')!.textContent).toBe('2/3 steps');
+    render({ run: makeRun({ status: 'failed', error: 'Stopped by the owner.', stopReason: 'owner', workPlan }) });
+    expect(container.querySelector('.hb-cot-steps-pill')!.textContent).toBe('2/3 steps');
+    expect(container.querySelector('.hb-cot-ring')!.classList.contains('is-failed')).toBe(false);
+  });
+
+  it('names the failure in Hebrew', async () => {
+    await withHyperTestLocale('he', () => {
+      stubEvents();
+      const { container } = mountActivity({ run: makeRun({ status: 'failed', error: 'x', workPlan }) });
+      expect(container.querySelector('.hb-cot-steps-pill')!.textContent).toBe('ההרצה נכשלה · 2/3 שלבים');
+    });
+  });
+});

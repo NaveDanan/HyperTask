@@ -55,7 +55,7 @@ function segmentTimeline(items: readonly HyperAgentTimelineItem[]): TimelineSegm
 }
 
 /** Antigravity 12px inline circular progress ring (e.g. "◔ 3/4 steps"). */
-function HyperStepProgressRing({ done, total, active }: { done: number; total: number; active: boolean }) {
+function HyperStepProgressRing({ done, total, active, failed }: { done: number; total: number; active: boolean; failed: boolean }) {
   const radius = 4.6;
   const circumference = 2 * Math.PI * radius;
   const ratio = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
@@ -68,7 +68,7 @@ function HyperStepProgressRing({ done, total, active }: { done: number; total: n
       fill="none"
       aria-hidden="true"
       focusable="false"
-      className={cn('hb-cot-ring', active && 'is-active', ratio >= 1 && 'is-done')}
+      className={cn('hb-cot-ring', active && 'is-active', failed ? 'is-failed' : ratio >= 1 && 'is-done')}
     >
       <circle cx="6" cy="6" r={radius} stroke="var(--hb-cot-ring-track)" strokeWidth="1.75" />
       {ratio > 0 && (
@@ -122,6 +122,8 @@ export function HyperBotTurnActivity({
   const planDone = live.plan ? live.plan.plan.filter(s => s.status === 'completed' || s.status === 'cancelled').length : 0;
   const planTotal = live.plan ? live.plan.plan.length : 0;
   const planHasOpen = live.plan ? live.plan.plan.some(s => s.status === 'pending' || s.status === 'in_progress') : false;
+  // A failed run must not read as "all steps done": the model marks steps itself, also for work that did not happen.
+  const planOutcome = live.active || live.waiting || run.status !== 'failed' ? undefined : run.stopReason === 'owner' ? 'stopped' as const : 'failed' as const;
 
   // Live ticking clock ONLY while the run is actively executing.
   const [now, setNow] = useState(() => Date.now());
@@ -251,8 +253,8 @@ export function HyperBotTurnActivity({
             aria-label={tr('hyperBots.cot.togglePlan')}
             onClick={() => setPlanOpen(v => !v)}
           >
-            <HyperStepProgressRing done={planDone} total={planTotal} active={live.active && planHasOpen} />
-            <span>{tr('hyperAgent.plan.stepsProgress', { namedArgs: { done: String(planDone), total: String(planTotal) } })}</span>
+            <HyperStepProgressRing done={planDone} total={planTotal} active={live.active && planHasOpen} failed={planOutcome === 'failed'} />
+            <span>{tr(planOutcome === 'failed' ? 'hyperAgent.plan.failedProgress' : 'hyperAgent.plan.stepsProgress', { namedArgs: { done: String(planDone), total: String(planTotal) } })}</span>
           </button>
         )}
 
@@ -289,6 +291,7 @@ export function HyperBotTurnActivity({
           variant="inline"
           open={planOpen}
           onToggle={setPlanOpen}
+          outcome={planOutcome}
         />
       )}
 
