@@ -199,6 +199,58 @@ describe('Hyper-Bot replay: exact replacement maps (F1)', () => {
   });
 });
 
+describe('Hyper-Bot replay: Stop during a managed rewrite (N29)', () => {
+  // Recorded: the owner pressed Stop while the rewrite worker was still writing text; the call was kept as
+  // "outcome unknown" although a managed rewrite saves only after validation, so nothing had been saved.
+  it('records the stopped rewrite as failed with nothing saved, not as an unknown outcome', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', ['CLIENT FULL NAME', 'Dear CLIENT NAME,', 'Thank you for your order.']);
+    const store = new HyperBotsStore(null);
+    let workerStarted!: () => void;
+    const working = new Promise<void>(resolve => { workerStarted = resolve; });
+    let assistantTurns = 0;
+    const engine: HyperBotsEngine = {
+      async complete(input, workerSignal) {
+        if (!input.tools.length) {
+          // The rewrite worker: a slow small model that is still writing when the owner presses Stop.
+          workerStarted();
+          await new Promise((_resolve, reject) => workerSignal?.addEventListener('abort', () => reject(new Error('This operation was aborted')), { once: true }));
+          throw new Error('unreachable');
+        }
+        const message: HyperBotsAssistantMessage = assistantTurns++ === 0
+          ? { role: 'assistant', content: null, tool_calls: [{ id: 'call-rewrite', type: 'function', function: { name: 'bot_artifact_edit', arguments: JSON.stringify(edit({ action: 'rewrite', inputName: 'letter.docx', outputName: 'Erin.docx' }).args) } }] }
+          : { role: 'assistant', content: 'Stopped.' };
+        return { message, finishReason: 'stop' };
+      },
+    };
+    const tools = hyperBotArtifactTools(workspace, bridge);
+    const runtime = new HyperBotsRuntime({ store, engine, workspace, defaultModel: async () => 'small-free-model', tools: {
+      get: name => tools.find(tool => tool.name === name),
+      specs: names => names.flatMap(name => tools.filter(tool => tool.name === name)
+        .map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))),
+    } });
+    runtime.saveSettings({
+      version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1,
+      projectDocumentsVersion: 1, liveExcelVersion: 1, projectCreationVersion: 1, mailOrganizeVersion: 1,
+      permissionLevel: 'full',
+      bots: [{ id: BOT, name: 'Scribe', instructions: 'You edit Word files.', model: 'small-free-model', tools: ['bot_artifact_edit'] }],
+      rooms: [{ id: 'letters', name: 'Letters', botIds: [BOT] }],
+      policy: { ...HYPER_BOTS_DEFAULT_SETTINGS.policy },
+    });
+    try {
+      const post = await runtime.post({ roomId: `dm-${BOT}`, text: 'Rewrite the letter for Erin Watts and keep its layout.', clientMessageId: randomUUID() });
+      await working;
+      await runtime.stopRun(post.runs[0]!.id);
+      await runtime.idle();
+    } finally {
+      await runtime.stop();
+    }
+    const approval = store.listApprovals().find(a => a.tool === 'bot_artifact_edit')!;
+    expect(approval).toMatchObject({ status: 'failed', error: 'Stopped before saving; no file was created.' });
+    expect(workspace.list(BOT).map(file => file.name)).not.toContain('Erin.docx');
+  }, 60_000);
+});
+
 const plan = (steps: Array<[string, 'pending' | 'in_progress' | 'completed']>) => ({ name: 'update_plan', args: { plan: steps.map(([step, status]) => ({ step, status })) } });
 const botReplies = (run: Replay) => run.store.listMessages(`dm-${BOT}`).filter(message => message.author.kind === 'bot').map(message => message.text);
 

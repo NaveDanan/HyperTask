@@ -101,6 +101,33 @@
   min-height: 26px;
 }
 
+/* A live turn keeps its header, and with it Stop, in view while its steps scroll past. */
+[data-hyper-bot] .hb-cot-turn.is-active > .hb-cot-l0,
+[data-hyper-bot] .hb-cot-turn.is-waiting > .hb-cot-l0 {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--background);
+  container-type: scroll-state;
+}
+
+[data-hyper-bot] .hb-cot-l0__cover {
+  display: none;
+}
+
+/* Pinned, the header also covers the chat's top padding so no scrolled line shows above it. */
+@container scroll-state(stuck: top) {
+  [data-hyper-bot] .hb-cot-l0__cover {
+    display: block;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: 24px;
+    background: var(--background);
+    pointer-events: none;
+  }
+}
+
 [data-hyper-bot] .hb-cot-status {
   display: inline-flex;
   align-items: center;
@@ -177,6 +204,7 @@
 }
 
 [data-hyper-bot] .hb-cot-toggle[aria-expanded='true'] > .hb-cot-chevron,
+[data-hyper-bot] .hb-cot-thought__toggle[aria-expanded='true'] > .hb-cot-chevron,
 [data-hyper-bot] .hb-cot-row-item[data-open] .hb-cot-row__chevron {
   rotate: calc(90deg * var(--hyper-inline-sign, 1));
 }
@@ -293,6 +321,45 @@
   font-size: calc(0.8125rem * var(--text-scale, 1));
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+/* Finished reasoning folds to one line; opened, it scrolls inside a capped box instead of pushing the turn away. */
+[data-hyper-bot] .hb-cot-thought__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--hb-cot-muted);
+  font: inherit;
+  font-size: calc(0.8125rem * var(--text-scale, 1));
+  line-height: 1.55;
+  text-align: start;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+[data-hyper-bot] .hb-cot-thought__toggle:hover {
+  color: var(--hb-cot-muted-hover);
+}
+
+[data-hyper-bot] .hb-cot-thought__preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+[data-hyper-bot] .hb-cot-thought--done .hb-cot-thought__body {
+  margin-block-start: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hb-cot-thumb) transparent;
 }
 
 [data-hyper-bot] .hb-cot-thought__body.is-streaming {

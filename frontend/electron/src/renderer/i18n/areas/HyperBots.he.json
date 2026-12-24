@@ -101,6 +101,7 @@
       "runFailed": "לא הצליח להשלים את הפעולה",
       "awaitsAnswer": "ממתין לתשובה שלך",
       "awaitsApproval": "ממתין לאישור שלך",
+      "awaitsTemplate": "ממתין לבחירת תבנית שלך",
       "working": "עובד…",
       "mentionHandle": "⁦{handle}⁩",
       "newConversation": "שיחה חדשה",
@@ -1356,7 +1357,12 @@
         "clauseExplore": "חקר קבצים",
         "clauseEdit": "ערך קבצים",
         "clauseCommand": "הריץ פקודות",
-        "clauseAction": "ביצע פעולות"
+        "clauseAction": "ביצע פעולות",
+        "clauseExploring": "חוקר קבצים…",
+        "clauseEditing": "עורך קבצים…",
+        "clauseRunning": "מריץ פקודות…",
+        "clauseActing": "מבצע פעולות…",
+        "notCompleted": "לא הושלם"
       },
       "verb": {
         "analyzed": "ניתח",
@@ -1369,12 +1375,41 @@
         "moved": "העביר",
         "ran": "הריץ",
         "running": "מריץ",
-        "read": "קרא"
+        "read": "קרא",
+        "savedTemplate": "שמר תבנית"
+      },
+      "verbState": {
+        "edited": {
+          "running": "עורך",
+          "failed": "לא הצליח לערוך",
+          "unknown": "ייתכן שערך"
+        },
+        "created": {
+          "running": "יוצר",
+          "failed": "לא הצליח ליצור",
+          "unknown": "ייתכן שיצר"
+        },
+        "deleted": {
+          "running": "מוחק",
+          "failed": "לא הצליח למחוק",
+          "unknown": "ייתכן שמחק"
+        },
+        "moved": {
+          "running": "מעביר",
+          "failed": "לא הצליח להעביר",
+          "unknown": "ייתכן שהעביר"
+        },
+        "savedTemplate": {
+          "running": "שומר תבנית",
+          "failed": "לא הצליח לשמור תבנית",
+          "unknown": "ייתכן ששמר תבנית"
+        }
       },
       "failed": "נכשל",
       "denied": "נדחה",
       "retrying": "מנסה שוב ({attempt}/{max})…",
-      "workspaceFiles": "קובצי סביבת העבודה"
+      "workspaceFiles": "קובצי סביבת העבודה",
+      "hideReasoning": "הסתר חשיבה"
     }
   }
 }
