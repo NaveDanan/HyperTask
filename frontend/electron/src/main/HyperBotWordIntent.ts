@@ -139,6 +139,8 @@ const NEGATED = new RegExp(String.raw`(?:\b(?:do\s+not|does\s+not|don['’]?t|do
 const KEEP_DESIGN_NEGATED = new Set([KEEP_DESIGN[2], KEEP_DESIGN[8]]);
 /** NEW_DOCUMENT patterns that are themselves negations ("don't keep the design"). */
 const NEW_DOCUMENT_NEGATED = new Set([NEW_DOCUMENT[2]]);
+/** NEW_DOCUMENT patterns that name a new or separate file (which may be another deliverable), not a new look. */
+const NEW_FILE = new Set([NEW_DOCUMENT[0], NEW_DOCUMENT[3]]);
 
 const SAVE_AS_NEW = /\b(?:save|saved|saving|store|export|return|give\s+(?:it\s+)?(?:back|to\s+me))\b(?:\s+(?:it|this|that|them|the\s+[\w-]+(?:\s+[\w-]+)?))?\s+(?:as|in|into|to)\s+(?:a\s+|an\s+)?(?:new|separate)\s+(?:word\s+)?(?:file|document|copy|doc|docx)\b|(?:שמור|שמרי|לשמור)\s+(?:את\s+זה\s+|אותו\s+)?(?:כ|ב)(?:קובץ|מסמך)\s+(?:חדש|נפרד)/gi;
 
@@ -169,7 +171,10 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   // A summary, reply, memo or other kind of document made from the attached file is a new document.
   const newOutput = NEW_OUTPUT.some(pattern => pattern.test(affirmed));
   // "Save it as a new file" names where the result goes, not a request to build a new document.
-  const separate = NEW_DOCUMENT.some(pattern => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' ')));
+  const asksNew = (pattern: RegExp) => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' '));
+  const separate = NEW_DOCUMENT.some(asksNew);
+  // "From scratch", "don't keep the design", "a new design": the owner gave up the file's look, whatever else they ask.
+  const newLook = NEW_DOCUMENT.some(pattern => !NEW_FILE.has(pattern) && asksNew(pattern));
   const newDocument = newOutput || separate;
   // A request that names another Word file and never the attached one ("Update the address in newsletter.docx") is
   // about that file. Not when the name is the one the owner gives the result ("call it Yael.docx"), nor when the request
@@ -185,7 +190,7 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   const making = newOutput && !fileTranslate;
   // Beside a translation of the file itself and another deliverable, "separate" is that deliverable's ("and give me a
   // separate note about your edits"): the translation still edits the file (into a new copy, keeping its design).
-  const editInPlace = !otherFile && !making && (keepDesign || (Boolean(translate) && (!separate || (fileTranslate && newOutput))));
+  const editInPlace = !otherFile && !making && (keepDesign || (Boolean(translate) && (!separate || (fileTranslate && newOutput && !newLook))));
   return { ...(translate && { translate }), keepDesign, change, newDocument, editInPlace };
 }
 

@@ -562,6 +562,7 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
   async function attached(request: string, steps: Step[], options: { attach?: boolean; uploads?: { name: string; data?: Buffer }[]; templates?: boolean;
     /** An earlier message that attaches the files (answered "Noted."); the request then attaches none. */ earlier?: string;
     /** The model's turns for the earlier message, instead of "Noted." (it may save a file). */ earlierSteps?: Step[];
+    /** A second earlier message, attaching nothing (answered "Noted."). */ between?: string;
     /** The request attaches the files again, after the earlier message attached them. */ attachAgain?: boolean;
     /** Stop the run when HyperTask starts checking the lines of a saved file with this name. */ stopOnCheck?: string;
     /** Changes what a tool returns (a review finding the made-up file cannot produce), before HyperTask checks it. */
@@ -635,6 +636,10 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       if (options.earlier) {
         await runtime.post({ roomId: `dm-${BOT}`, text: options.earlier, clientMessageId: randomUUID(), uploads });
         await runtime.idle();
+        if (options.between) {
+          await runtime.post({ roomId: `dm-${BOT}`, text: options.between, clientMessageId: randomUUID() });
+          await runtime.idle();
+        }
         phase = 'request';
       }
       await runtime.post({ roomId: `dm-${BOT}`, text: request, clientMessageId: randomUUID(), ...(templates && { templateChat: true }),
@@ -1224,10 +1229,15 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
   }, 240_000);
 
   it('refuses a rebuild after a bare go-ahead to an earlier request to translate the letter', async () => {
+    const earlier = 'Here is my letter. Translate this letter into Hebrew and keep the design.';
     for (const ask of ['Go ahead.', 'Yes, please try again', 'כן, תמשיך']) {
-      const { store, seen } = await attached(ask, [plainHebrew, falseClaim], { earlier: 'Here is my letter. Translate this letter into Hebrew and keep the design.' });
+      const { store, seen } = await attached(ask, [plainHebrew, falseClaim], { earlier });
       expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length }).toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
     }
+    // A go-ahead goes with the latest request, not an older one (from the review).
+    const { store, seen, reply } = await attached('Go ahead.', [result, 'Here it is.'], { earlier, between: 'Write a resignation letter.' });
+    expect({ refused: refused(seen)?.refused, created: store.listApprovals().map(approval => approval.status) }).toEqual({ refused: undefined, created: ['done'] });
+    expect(reply?.fileChecks).toEqual(newLine('result.docx'));
   }, 240_000);
 
   it('refuses a rebuild in a follow-up that asks again without naming the file attached earlier', async () => {

@@ -1970,15 +1970,17 @@ export class HyperBotsRuntime {
   /**
    * The owner's words the Word checks read: the message the run answers when it says what it wants of a file itself
    * (translate, keep the design, change, a new document) or asks anything else ("Write a resignation letter"), else the
-   * task with the earlier messages: only for a bare go-ahead ("Go ahead", "Try again", "כן, תמשיך"). An earlier message
-   * never changes what a current request of its own asks.
+   * owner's latest earlier request with it: only for a bare go-ahead ("Go ahead", "Try again", "כן, תמשיך"). An earlier
+   * message never changes what a current request of its own asks, and an older one never what a later one asked.
    */
   private wordRequest(run: HyperBotsRun): string {
     const task = this.ownerTask(run);
     if (!task) return '';
     const own = hyperBotWordIntent(task.current);
     if (own.translate || own.keepDesign || own.change || own.newDocument) return task.current;
-    return GO_AHEAD.test(task.current) ? task.text : task.current;
+    if (!GO_AHEAD.test(task.current)) return task.current;
+    const asked = [...task.earlier].reverse().find(text => !GO_AHEAD.test(text));
+    return asked ? `${asked}\n\n${task.current}` : task.current;
   }
 
   /**

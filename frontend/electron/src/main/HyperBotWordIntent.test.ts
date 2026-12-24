@@ -154,6 +154,14 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
   // things to keep, or the name the owner gives the result.
   const recorded = 'Please turn the whole attached English Word letter into a Hebrew letter. Translate all the paragraphs, greeting and closing into natural Hebrew. '
     + 'Keep the design and use right-to-left paragraphs. Please give me the finished Word file';
+  it('keeps an owner\'s choice of a new look beside extra deliverables', () => {
+    // From the review: "List the changes" does not take back "don't keep the design".
+    for (const request of [
+      'Translate the attached letter into Hebrew. Don\'t keep the design, make a new document instead. List the changes.',
+      'Translate the attached letter into Hebrew from scratch and write a summary of the changes.',
+    ]) expect({ request, editInPlace: hyperBotWordIntent(request).editInPlace }).toEqual({ request, editInPlace: false });
+  });
+
   it('keeps a translation of the attached file an edit beside extra deliverables and things to keep', () => {
     for (const request of [
       `${recorded} and a short note on what you changed.`,
