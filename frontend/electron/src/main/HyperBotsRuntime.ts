@@ -2184,9 +2184,18 @@ export class HyperBotsRuntime {
 
   /** A run that ends early after its Office rewrite lost the model says so, instead of only naming the limit it reached. */
   private withOfficeModelFailure(runId: string, text: string): string {
-    const rewrites = this.store.listApprovals({ runId }).filter(a => a.tool === 'bot_artifact_edit' && a.status !== 'pending');
-    const last = rewrites.at(-1);
-    return last && last.status !== 'done' && officeModelFailure(last.error) ? `${text} ${last.error}` : text;
+    const failure = this.unfinishedRewrites(runId).incomplete.map(a => a.error).filter(officeModelFailure).at(-1);
+    return failure ? `${text} ${failure}` : text;
+  }
+
+  /** Managed rewrites of this run, and those whose output no later rewrite saved. */
+  private unfinishedRewrites(runId: string) {
+    const managed = this.store.listApprovals({runId}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
+    const outputKey=(approval:HyperBotsApprovalRecord)=>{
+      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown};
+      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName]);
+    };
+    return { managed, incomplete: managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval))) };
   }
 
   /**
@@ -2643,8 +2652,6 @@ export class HyperBotsRuntime {
       if (operation.action !== 'rewrite' && relatedRewrites.length) {
         throw new HyperBotsToolError('refused','This reference-copy task requires managed rewrite validation. Legacy replace/create cannot bypass a failed or pending managed rewrite. No file was saved.');
       }
-      // Rate limits, server errors and one time-out are retried with backoff, exactly as for a chat turn.
-      const rewriteModel = createHyperAgentModel(this.deps.engine, { retry: update => emitToolEvent({ kind: 'retry.scheduled', ...update }) });
       const value = await tool.run(cur.args, runSignal, cur.fingerprint, {
         // Core tools may save into the bot's files folder (a database CSV export): they get the bot and the file-write check too.
         ...(cur.tool === 'bot_artifact_edit' && !cloud && !run.authoring && !this.interactive(run) ? { officeRewrite: {
@@ -2653,6 +2660,8 @@ export class HyperBotsRuntime {
           model: run.model,
           complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {
             if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');
+            // Rate limits, server errors and one time-out are retried with backoff, exactly as for a chat turn.
+            const rewriteModel = createHyperAgentModel(this.deps.engine, { retry: update => emitToolEvent({ kind: 'retry.scheduled', ...update }) });
             let sample: Awaited<ReturnType<HyperAgentModel['sample']>>;
             try {
               sample = await rewriteModel.sample({ model: run.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], tools: [],
@@ -2661,6 +2670,9 @@ export class HyperBotsRuntime {
               rewriteSignal.throwIfAborted();
               throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
             }
+            // A cut-off or filtered answer cannot be corrected by asking again for different wording.
+            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off at the output limit (${OFFICE_REWRITE_OUTPUT_TOKENS.toLocaleString('en-US')} tokens); this is not a failed writing or layout check.`);
+            if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
             // No text is a writing fault: the rewrite asks again with a correction.
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
@@ -2772,12 +2784,7 @@ export class HyperBotsRuntime {
 
   /** Posts the answer once (keyed by run) and finishes the run. Mentions in it start nothing: hand-offs use hand_off. */
   private async reply(run: HyperBotsRun, content: string): Promise<void> {
-    const managed = this.store.listApprovals({runId:run.id}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
-    const outputKey=(approval:HyperBotsApprovalRecord)=>{
-      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown};
-      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName]);
-    };
-    const incomplete=managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)));
+    const { managed, incomplete } = this.unfinishedRewrites(run.id);
     if (incomplete.length) {
       const saved=managed.some(a=>a.status==='done');
       const last=incomplete.at(-1)?.error ?? '';

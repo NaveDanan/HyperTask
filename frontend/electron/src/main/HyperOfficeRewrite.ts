@@ -229,14 +229,21 @@ export async function hyperRewriteOffice(input: {
 }): Promise<Record<string, unknown>> {
   const { bridge, source, output, directory, format, context, signal } = input;
   let calls = 0;
+  // The first failed model call ends the whole rewrite, including the batches running beside it.
+  let modelFailed: HyperOfficeModelError | undefined;
+  const siblings = new AbortController();
+  const callSignal = AbortSignal.any([signal, siblings.signal]);
   const complete = async (system: string, user: unknown) => {
     signal.throwIfAborted();
+    if (modelFailed) throw modelFailed;
     if (++calls > MAX_CALLS) throw new Error('The managed rewrite reached its bounded correction limit; no file was published.');
     let response: string;
-    try { response = await context.complete(system, typeof user === 'string' ? user : JSON.stringify(user), signal); }
+    try { response = await context.complete(system, typeof user === 'string' ? user : JSON.stringify(user), callSignal); }
     catch (error) {
       signal.throwIfAborted();
-      throw error instanceof HyperOfficeModelError ? error : new HyperOfficeModelError(error instanceof Error ? error.message : String(error), { cause: error });
+      modelFailed ??= error instanceof HyperOfficeModelError ? error : new HyperOfficeModelError(error instanceof Error ? error.message : String(error), { cause: error });
+      siblings.abort();
+      throw modelFailed;
     }
     try { return json(response); }
     catch (error) {
@@ -426,7 +433,7 @@ export async function hyperRewriteOffice(input: {
   for(let at=0;at<batches.length;at+=3) {
     const results=await Promise.allSettled(batches.slice(at,at+3).map(batch=>generate(batch)));
     const failed=results.find(result=>result.status==='rejected');
-    if(failed?.status==='rejected')throw failed.reason;
+    if(failed?.status==='rejected')throw modelFailed ?? failed.reason;
   }
   const syncDuplicates=()=>{ for(const members of groups.values()) for(const b of members) values.set(b.id,values.get(members[0].id)!); };
   syncDuplicates();
