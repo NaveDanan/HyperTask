@@ -17,6 +17,10 @@ from artifact_runtime.common.hyper_office import (
     _xml_text_groups,
     hyper_write_office_package,
 )
+from artifact_runtime.common.hyper_office_direction import (
+    HyperWordStyles,
+    hyper_direction_styles,
+)
 from artifact_runtime.common.render import available_backends
 from artifact_runtime.errors import ArtifactError
 
@@ -140,6 +144,7 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
     changes = {}
     changed = []
     with ZipFile(source) as archive:
+        styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
         for part, selected in grouped.items():
             original = data = archive.read(part)
             for block, text in sorted(selected, key=lambda pair: pair[0]["index"], reverse=True):
@@ -156,7 +161,11 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                     ]
                 }
                 data, counts, _ = _replace_xml(
-                    data, re.compile(re.escape(old)), deltas, group_indices={block["index"]}
+                    data,
+                    re.compile(re.escape(old)),
+                    deltas,
+                    group_indices={block["index"]},
+                    styles=styles or hyper_direction_styles(archive, part, kind),
                 )
                 if counts[old] != 1:
                     raise ArtifactError(

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HyperBotFileName, hyperBotFileExtension, type HyperBotFileType } from '@shared/HyperBotFiles';
+import { HYPER_HEBREW_LANGUAGE, hyperDirectionSegments, hyperHasHebrew, hyperMostlyHebrew } from './HyperBotHebrewText';
 import { hyperBotSafeCsv, hyperBotSafeFormula } from './HyperBotSpreadsheetSafety';
 
 const short = z.string().max(800);
@@ -40,15 +41,26 @@ export const HyperBotCreateFile = variants.refine(file => hyperBotFileExtension(
 type CreateFile = z.infer<typeof HyperBotCreateFile>;
 
 async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blocks']) {
-  const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow } = await import('docx');
+  const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun } = await import('docx');
   const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
+  // Word proofs Hebrew as Hebrew only in a right-to-left run; a mostly Hebrew paragraph reads right to left.
+  const paragraph = (text: string, options: { heading?: (typeof levels)[number]; bullet?: { level: number } } = {}) => {
+    const bidirectional = hyperMostlyHebrew(text);
+    return new Paragraph({
+      ...options,
+      ...(bidirectional ? { bidirectional } : {}),
+      children: hyperDirectionSegments(text, bidirectional).map(segment => new TextRun(segment.hebrew
+        ? { text: segment.text, rightToLeft: true, language: { value: HYPER_HEBREW_LANGUAGE, bidirectional: HYPER_HEBREW_LANGUAGE } }
+        : segment.text)),
+    });
+  };
   const children = blocks.flatMap((block): (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] => {
     switch (block.type) {
-      case 'heading': return [new Paragraph({ text: block.text, heading: levels[(block.level ?? 1) - 1] })];
-      case 'paragraph': return block.text.split(/\r?\n/).map(text => new Paragraph(text));
-      case 'bullets': return block.items.map(text => new Paragraph({ text, bullet: { level: 0 } }));
+      case 'heading': return [paragraph(block.text, { heading: levels[(block.level ?? 1) - 1] })];
+      case 'paragraph': return block.text.split(/\r?\n/).map(text => paragraph(text));
+      case 'bullets': return block.items.map(text => paragraph(text, { bullet: { level: 0 } }));
       case 'table': return [new Table({ rows: block.rows.map(row => new TableRow({
-        children: row.map(text => new TableCell({ children: [new Paragraph(text)] })),
+        children: row.map(text => new TableCell({ children: [paragraph(text)] })),
       })) })];
     }
   });
@@ -81,25 +93,64 @@ async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sh
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
+/** PowerPoint proofs by each run's lang; a mostly Hebrew line is a right-to-left, right-aligned paragraph. */
+function slideRuns(text: string, paragraph: { bullet?: boolean; breakLine?: boolean } = {}) {
+  const lines = text.split(/\r?\n/);
+  return lines.flatMap((line, lineIndex) => {
+    const rtl = hyperMostlyHebrew(line);
+    const segments = hyperDirectionSegments(line, rtl);
+    const runs = segments.length ? segments : [{ text: '', hebrew: false }];
+    const breakLine = lineIndex < lines.length - 1 || paragraph.breakLine;
+    return runs.map((segment, index) => ({
+      text: segment.text,
+      options: {
+        ...(index === 0 && paragraph.bullet ? { bullet: true } : {}),
+        ...(index === runs.length - 1 && breakLine ? { breakLine: true } : {}),
+        ...(segment.hebrew ? { lang: HYPER_HEBREW_LANGUAGE } : {}),
+        ...(rtl ? { rtlMode: true, align: 'right' as const } : {}),
+      },
+    }));
+  });
+}
+
+/** pptxgenjs writes paragraph properties before every run; DrawingML allows only the first. */
+async function singleParagraphProperties(bytes: Uint8Array) {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(bytes);
+  let changed = false;
+  for (const name of Object.keys(zip.files).filter(name => /^ppt\/slides\/slide\d+\.xml$/.test(name))) {
+    const xml = await zip.file(name)!.async('string');
+    zip.file(name, xml.replace(/<a:p>(.*?)<\/a:p>/gs, (_, inner: string) => {
+      let first = true;
+      return `<a:p>${inner.replace(/<a:pPr\b[^>]*?(?:\/>|>.*?<\/a:pPr>)/gs, properties => {
+        if (first) { first = false; return properties; }
+        changed = true;
+        return '';
+      })}</a:p>`;
+    }));
+  }
+  return changed ? zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) : Buffer.from(bytes);
+}
+
 async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }>['slides']) {
   const { default: PptxGenJS } = await import('pptxgenjs');
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
   for (const spec of slides) {
     const slide = deck.addSlide();
-    slide.addText(spec.title, { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
+    slide.addText(slideRuns(spec.title), { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
     if (spec.bullets?.length) {
-      slide.addText(spec.bullets.map(text => ({ text, options: { bullet: true, breakLine: true } })), {
+      slide.addText(spec.bullets.flatMap(text => slideRuns(text, { bullet: true, breakLine: true })), {
         x: 0.8, y: 1.55, w: 11.6, h: spec.table ? 2 : 5.3, margin: 0.1, valign: 'top', fontSize: spec.table ? 15 : 19, fit: 'shrink',
       });
     }
-    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => ({ text }))), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
+    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text) } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
       fontSize: spec.bullets?.length ? 10 : 13, margin: 0.07, border: { type: 'solid', color: 'C2CCD6' }, autoPage: false });
     if (spec.notes) slide.addNotes(spec.notes);
   }
   const bytes = await deck.write({ outputType: 'nodebuffer' });
   if (!(bytes instanceof Uint8Array)) throw new Error('PowerPoint generation returned an invalid file.');
-  return Buffer.from(bytes);
+  return singleParagraphProperties(bytes);
 }
 
 export async function hyperBotGenerateFile(input: CreateFile): Promise<{ bytes: Buffer; type: HyperBotFileType }> {

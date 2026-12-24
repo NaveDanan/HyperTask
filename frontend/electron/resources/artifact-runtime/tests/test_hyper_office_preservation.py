@@ -168,13 +168,14 @@ def test_docx_replaces_hyperlink_textbox_and_footnote_without_normalizing_xml(tm
             b'<?xml version="1.0"?><custom attr="a &amp; b">keep</custom>',
         )
     original = parts(source)
-    result = edit_docx(source, {"Old name": "\u05e9\u05dd \u05d7\u05d3\u05e9"})
+    # Latin text keeps its runs byte for byte; Hebrew direction is covered in test_hyper_office_direction.
+    result = edit_docx(source, {"Old name": "Nouveau n\u00e9om"})
     assert result["replacements"] == 4
     updated = parts(source)
     for name in original:
         if b"Old name" in original[name] and name.startswith("word/"):
             assert updated[name] == original[name].replace(
-                b"Old name", "\u05e9\u05dd \u05d7\u05d3\u05e9".encode()
+                b"Old name", "Nouveau n\u00e9om".encode()
             )
         else:
             assert updated[name] == original[name]
