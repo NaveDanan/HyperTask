@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeChangeSummary, hyperOfficeReplaceSummary, hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, HyperOfficeModelError, type HyperOfficeBlock } from './HyperOfficeRewrite';
+import { hyperOfficeChangeSummary, hyperOfficeReplaceSummary, hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, HyperOfficeModelError, hyperOfficeDraftErrors, hyperOfficePlaceholders, type HyperOfficeBlock } from './HyperOfficeRewrite';
 const blocks: HyperOfficeBlock[] = [
   {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
   {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
@@ -354,4 +354,96 @@ describe('a model call that fails during a managed rewrite',()=>{
   expect(stop.signal.aborted).toBe(true);
   expect(complete).toHaveBeenCalledOnce();
  });
+});
+
+// Replays K3 and N3 in docs/HYPER_BOT_FAILURES.md: placeholder rules refused the owner's own names, dates and numbers.
+describe('a rewrite that fills placeholders with the owner\'s values',()=>{
+ const letter=['RECIPIENT FIRST AND LAST NAME','Town, 16, 20XX','PHONE NUMBER','PHONE NUMBER','The PVC pipe is rated to 250 kPa at the inlet.'];
+ const sourceBlocks=letter.map((text,i)=>({id:'b'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+ const run=async(request:string,complete:(system:string,user:string,signal:AbortSignal)=>Promise<string>,source:HyperOfficeBlock[]=sourceBlocks)=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-values-'));
+  const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
+  try {
+   const bridge=new HyperArtifactBridge();
+   vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+    let data:Record<string,unknown>={ok:true};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:source};
+    if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
+    if(args[1]==='check-layout')data={ok:true,issues:[]};
+    return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+   });
+   const error=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+    context:{request,model:'test',complete}}).then(()=>null,e=>e);
+   return {error,plans};
+  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+ };
+ const request='Make the letter for Erin Watts, dated December 24, 2026. Her phone is 617-555-0115 and mine at the bottom is 512-555-0111.';
+ it('takes values the planner copied letter for letter from the request, two identical placeholders included, with no drafting call',async()=>{
+  const plan=JSON.stringify({targets:['b1','b2','b3','b4'],literals:[{id:'b1',value:'Erin Watts'},{id:'b2',value:'December 24, 2026'},{id:'b3',value:'617-555-0115'},{id:'b4',value:'512-555-0111'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  expect(complete).toHaveBeenCalledTimes(2);
+ });
+ it('ignores a planner value the owner never wrote and leaves that paragraph to the writer',async()=>{
+  const plan=JSON.stringify({targets:['b1'],literals:[{id:'b1',value:'Erin Walsh'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b1:['Erin Watts']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+ });
+ it('accepts a drafted name and date that drop the placeholder words, numbers and length, and refuses a reordered placeholder',async()=>{
+  const plan=JSON.stringify({targets:['b1','b2','b3'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
+   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
+   .mockResolvedValue(JSON.stringify({b3:['617-555-0115']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'}]);
+  expect(JSON.stringify(JSON.parse(complete.mock.calls[4][1]).feedback)).toContain('reorder');
+ });
+ it('still requires real technical terms when the owner gave nothing to replace them',async()=>{
+  const plan=JSON.stringify({targets:['b5'],literals:[]});
+  const loose='This pipe is rated for pressure at its inlet side.';
+  const kept='This PVC pipe handles 250 kPa at its inlet side.';
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValueOnce(JSON.stringify({b5:[loose]})).mockResolvedValueOnce(JSON.stringify({b5:[loose]}))
+   .mockResolvedValue(JSON.stringify({b5:[kept]}));
+  const {error,plans}=await run('Rewrite the pipe paragraph more plainly. The letter is for Erin Watts.',complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b5',text:kept}]);
+  const feedback=JSON.stringify(JSON.parse(complete.mock.calls[4][1]).feedback);
+  expect(feedback).toContain('PVC');expect(feedback).toContain('250');
+ });
+ it('lets an owner number replace a source number while the material name stays required',()=>{
+  const block=sourceBlocks[4];
+  const ask='Change the rating to 300 kPa.';
+  expect(hyperOfficeDraftErrors(block,'This PVC pipe now handles 300 kPa at its inlet.',ask)).toEqual([]);
+  expect(hyperOfficeDraftErrors(block,'This pipe now handles 300 kPa at its inlet side.',ask).join(' ')).toContain('PVC');
+  expect(hyperOfficeDraftErrors(block,'This pipe now handles 300 kPa at its inlet side.',ask).join(' ')).not.toContain('250');
+ });
+ it('binds a Hebrew quoted pair written with ב and no hyphen, and names a quoted text the plan left out',async()=>{
+  const hebrew=['לכבוד דנה כהן','שלום רב, אנו מודים על ביקורך במפעל שלנו בחודש שעבר.'].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const wrong=JSON.stringify({targets:['h2'],literals:[]});
+  const right=JSON.stringify({targets:['h1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(wrong).mockResolvedValueOnce(wrong)
+   .mockResolvedValueOnce(right).mockResolvedValueOnce(right);
+  const {error,plans}=await run('החלף בכל המופעים את "דנה כהן" ב"רות לוי". אל תשנה שום טקסט אחר.',complete,hebrew);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'h1',text:'לכבוד רות לוי'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(complete.mock.calls[2][1]).correction).toContain('דנה כהן');
+ });
+});
+
+it('finds placeholders without treating real capital terms, units or citations as blanks',()=>{
+ expect(hyperOfficePlaceholders('SENDER’S FIRST AND LAST NAME')).toEqual(['SENDER’S FIRST AND LAST NAME']);
+ expect(hyperOfficePlaceholders('CITY, STATE AND ZIP CODE')).toEqual(['CITY','STATE AND ZIP CODE']);
+ expect(hyperOfficePlaceholders('16 בספטמבר 20XX')).toEqual(['20XX']);
+ expect(hyperOfficePlaceholders('Signed by [Your name] on ____')).toEqual(['[Your name]','____']);
+ expect(hyperOfficePlaceholders('The PVC pipe from Exxon is 250 [mm] long, see [1] and <b>.')).toEqual([]);
 });
