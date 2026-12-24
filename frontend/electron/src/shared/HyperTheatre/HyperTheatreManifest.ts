@@ -12,7 +12,7 @@ export interface HyperTheatreManifestEntry { name: string; signature: string; hi
 export const HYPER_THEATRE_CORE_MANIFEST: HyperTheatreManifestEntry[] = [
   // Layout
   { name: 'Stage', signature: "Stage({backdrop?:'aurora'|'mesh'|'grain'|'stars'|'waves'|'none', mood?:number, width?:'narrow'|'normal'|'wide', children})" },
-  { name: 'Hero', signature: 'Hero({title, subtitle?, kicker?, actions?, children?}) (children render below the actions)' },
+  { name: 'Hero', signature: 'Hero({title, subtitle?, kicker?, actions?, children?, ...div}) (children render below the actions)' },
   { name: 'Tabs', signature: 'Tabs({tabs:{id, label, icon?, content}[], value?, onChange?(id)}) (each tab shows its content)' },
   { name: 'Card', signature: "Card({title?, actions?, tone?:'plain'|'raised'|'accent'|'glass', children, ...div})" },
   { name: 'Stack', signature: 'Stack({gap?, children}) (gap: Tailwind step, e.g. 4 = 16px)' },
