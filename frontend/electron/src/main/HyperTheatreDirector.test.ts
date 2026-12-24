@@ -167,6 +167,24 @@ describe('buildHyperTheatre', () => {
     expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("books") with fields "title" ("text").');
   });
 
+  it.each([
+    ['an app that keeps its own data under a db: name', "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;", "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;", 'useCollection or useStored("db:books")'],
+    ['a table', "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;", "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;", 'useTable("books")'],
+  ])('blocks a revision that reads %s through the other kind of hook, and accepts the restoration', async (_kind, before, after, label) => {
+    const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(before) }, schema: { 'db:books': { title: 'text' } } });
+    const h = run([
+      edit(before, after),
+      { reply: input => { expect(input.messages[1]!.content).toContain(`[dropped-key] The app no longer reads ${label} with fields "title" ("text") (that name in the other hook holds different data)`); return edit(after, before); } },
+    ], { previous, compile: hyperTheatreCompile, checker: tables });
+    const result = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain(`saved data lives here: ${label} with fields "title" ("text").`);
+    // Restored, the older app's own hook is not reported as the wrong one.
+    expect(h.engine.requests).toHaveLength(2);
+    expect(parse(result.app).files['App.tsx']).toContain(before);
+  });
+
   it('publishes a revision that only renames the app through its header', async () => {
     const previous = (await run([app('x')]).result).app!;
     const result = await run(['<app name="Reading log">\n</app>'], { previous }).result;

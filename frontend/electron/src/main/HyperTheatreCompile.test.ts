@@ -157,20 +157,27 @@ describe('hyperTheatreCompile', () => {
       `warning 6 "db:books" is the saved name of useTable('books'). Read that table with useTable('books', { fields }), not useCollection.`,
       `warning 8 "db:preferences" is the saved name of useTable('preferences'). Read that table with useTable('preferences', { fields }), not useStored.`,
     ]);
-    // An older app's own data under such a key stays guarded.
+    // An older app's own data under such a key stays guarded, and which hook reads each name is known.
     expect(result.keys).toEqual(expect.arrayContaining(['db:books', 'db:preferences']));
+    expect(result.plainKeys).toEqual(['db:books', 'db:preferences']);
+    expect(result.tableKeys).toEqual(['db:books']);
+  });
+
+  it('refuses a hyper type used as a value', async () => {
+    const result = await compile({ 'App.tsx': "import { Stage, HyperFile } from 'hyper';\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n" });
+    expect(result.diagnostics.map(item => `${item.severity} ${item.file}:${item.line} ${item.message}`)).toEqual(['error App.tsx:3 "HyperFile" is a type, not a value: use it only in types, such as (file: HyperFile) => file.name.']);
   });
 
   it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
     const result = await compile({ 'App.tsx': [
       "import { Stage, Icon, Button, Stat, Card, Tabs, Empty, Card as Panel, Stat as Metric, type HyperFile } from 'hyper';",
-      "import { HyperFile as F2 } from 'hyper'; import * as H from 'hyper';",
+      "import { HyperFile as F2 } from 'hyper'; import * as H from 'hyper'; const nameOf = (file: F2): string => file.name;",
       "const tabs = [{ id: 'a', label: 'A', icon: 'my-own-tag', content: <p>a</p> }];",
       "function Badge2({ icon }: { icon: string }) { return <span>{icon}</span>; }",
       "export default function App() {",
       "  return <Stage><Icon name=\"trash-2\" /><Icon name=\"recyle-bin\" /><Button icon=\"plus\">Add</Button><Empty title=\"x\" icon=\"calender\" /><Card>ok</Card>",
       "    <Stat label=\"Total\" value={1}>extra</Stat><Tabs tabs={tabs}> </Tabs><Stat label=\"a\" value={1}>{/* note */}</Stat>",
-      "    <Badge2 icon=\"pizza-slice-x\" /><Panel>shown</Panel><Metric label=\"b\" value={2}>lost</Metric><Icon name={'bookmrk'} /><H.Stat label=\"c\" value={3}>gone</H.Stat><H.Button icon={`setings`}>x</H.Button></Stage>;",
+      "    <Badge2 icon=\"pizza-slice-x\" /><Panel>shown</Panel><Metric label=\"b\" value={2}>lost</Metric><Icon name={'bookmrk'} /><H.Stat label=\"c\" value={3}>gone</H.Stat><H.Button icon={`setings`}>x</H.Button><Icon name={`calendar-days`} /><Stat label=\"d\" value={4} children=\"lost\" /></Stage>;",
       "}",
     ].join('\n') });
     const warnings = result.diagnostics.filter(item => item.severity === 'warning').map(item => `${item.line} ${item.message}`);
@@ -184,7 +191,10 @@ describe('hyperTheatreCompile', () => {
       expect.stringMatching(/^8 There is no icon "bookmrk"; showing "bookmark" instead\./),
       '8 <H.Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
       expect.stringMatching(/^8 There is no icon "setings"; showing "settings" instead\./),
+      '8 <Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
     ]);
+    // A correct name written in braces is bundled, not left to the dashed circle.
+    expect(result.icons['calendar-days']).toBeDefined();
     expect(result.icons['recyle-bin']).toBeDefined();
   });
 

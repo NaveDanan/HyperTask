@@ -364,6 +364,8 @@ export function hyperTheatreUnclosedTag(source: string): { name: string; line: n
 
 interface FileFacts {
   keys: string[];
+  tableKeys: string[];
+  plainKeys: string[];
   icons: Map<string, string | undefined>;
   exports: Set<string>;
   exportsAll: boolean;
@@ -467,7 +469,9 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
     };
     // An icon name written on a hyper component (<Icon name="...">, icon="..." on Button, Stat, Empty) that Lucide does not have draws the closest one.
     const checkIconName = (requested: string, line: number) => {
-      if (!requested || facts.icons.has(requested) || iconKey(requested)) return;
+      if (!requested || facts.icons.has(requested)) return;
+      const key = iconKey(requested);
+      if (key) { facts.icons.set(requested, key); return; }
       const { names, byNormal } = icons();
       if (!names.length) return;
       const near = closest(normal(requested), names);
@@ -493,8 +497,12 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             if (t.isImportDefaultSpecifier(s)) { diagnostic('export', line, `'hyper' has no default export. Use named imports: import { Stage, Card } from 'hyper'.`); continue; }
             const name = s.imported.type === 'StringLiteral' ? s.imported.value : s.imported.name;
             if (HYPER_THEATRE_MANIFEST_NAMES.has(name)) continue;
-            // A type such as HyperFile imported without `type`: erased with the other types.
-            if (HYPER_THEATRE_TYPE_NAMES.has(name)) continue;
+            // A type such as HyperFile imported without `type`: erased with the other types, so it may appear only in types.
+            if (HYPER_THEATRE_TYPE_NAMES.has(name)) {
+              const used = path.scope.getBinding(s.local.name)?.referencePaths.find((ref: Path) => !ref.findParent((up: Path) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()));
+              if (used) diagnostic('export', lineAt(used.node), `"${name}" is a type, not a value: use it only in types, such as (file: ${name}) => file.name.`);
+              continue;
+            }
             if (REACT_NAMES.has(name)) { diagnostic('export', line, `"${name}" comes from 'react', not 'hyper': import { ${name} } from 'react'.`); continue; }
             const suggestion = HYPER_ALIASES[name] ?? closest(name, HYPER_THEATRE_MANIFEST_NAMES);
             diagnostic('export', line, `'hyper' has no export "${name}".${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
@@ -565,6 +573,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // 'db:books' is how useTable('books') is saved; useCollection('db:books') reads a different, key-value store. A warning,
         // since an app may already keep its own data under such a key, and opening it recompiles it.
         const owner = fromHyper && typeof key === 'string' && !KEY_HOOKS[name] ? Object.entries(KEY_HOOKS).find(([, prefix]) => prefix && key.startsWith(prefix)) : undefined;
+        if (owner && !facts.plainKeys.includes(key!)) facts.plainKeys.push(key!);
+        if (typeof key === 'string' && key && KEY_HOOKS[name] && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
         if (owner) diagnostic('export', lineAt(path.node), `"${key}" is the saved name of ${owner[0]}('${key!.slice(owner[1].length)}'). Read that table with ${owner[0]}('${key!.slice(owner[1].length)}', { fields }), not ${name}.`, 'warning');
         if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },
@@ -597,7 +607,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           if (text !== undefined && ((attribute.name.name === 'icon' && HYPER_ICON_PROPS.has(tag)) || (attribute.name.name === 'name' && tag === 'Icon'))) checkIconName(text, lineAt(node));
         }
         const element = path.parentPath.node;
-        if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && element.children?.some((child: any) => t.isJSXText(child) ? child.value.trim() : !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression))))
+        if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && (node.attributes.some((attribute: any) => t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'children' })) || element.children?.some((child: any) => t.isJSXText(child) ? child.value.trim() : !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression)))))
           diagnostic('export', lineAt(node), `<${shown}> does not show children. Pass that content through its props (see ${tag} in the hyper module), or put it next to <${tag}>.`, 'warning');
         node.attributes = node.attributes.filter((attribute: any) => !(t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'data-hyper-at' })));
         const value = t.stringLiteral(`${file}:${lineAt(node)}`);
@@ -745,7 +755,7 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
   const project: Project = { files, scanned: new Map(entries.filter(([path]) => /\.tsx?$/.test(path)).map(([path, source]) => [path, scanExports(source)])) };
   const modules: { path: string; code: string }[] = [];
   const diagnostics: HyperTheatreDiagnostic[] = [];
-  const keys: string[] = [];
+  const keys: string[] = [], tableKeys: string[] = [], plainKeys: string[] = [];
   const iconRequests = new Map<string, string | undefined>();
   const candidates: string[] = [];
   const facts = new Map<string, FileFacts>();
@@ -753,7 +763,7 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
 
   for (const [path, source] of entries) {
     if (/\.tsx?$/.test(path)) {
-      const fileFacts: FileFacts = { keys: [], icons: new Map(), exports: new Set(), exportsAll: false, hasDefault: false, relative: [], diagnostics: [] };
+      const fileFacts: FileFacts = { keys: [], tableKeys: [], plainKeys: [], icons: new Map(), exports: new Set(), exportsAll: false, hasDefault: false, relative: [], diagnostics: [] };
       try {
         const result = Babel.transform(source, {
           filename: '/' + path, retainLines: true, comments: false, babelrc: false, configFile: false, sourceType: 'module',
@@ -765,6 +775,8 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
         candidates.push(code);
         facts.set(path, fileFacts);
         for (const item of fileFacts.keys) if (!keys.includes(item)) keys.push(item);
+        for (const item of fileFacts.tableKeys) if (!tableKeys.includes(item)) tableKeys.push(item);
+        for (const item of fileFacts.plainKeys) if (!plainKeys.includes(item)) plainKeys.push(item);
         for (const [name, icon] of fileFacts.icons) if (!iconRequests.has(name) || icon) iconRequests.set(name, icon);
         diagnostics.push(...fileFacts.diagnostics);
       } catch (error) {
@@ -824,7 +836,7 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
     catch { compiledCss = await buildCss('', unique); }
   }
 
-  return { ok: !diagnostics.some(item => item.severity === 'error'), modules, css: compiledCss, icons: iconMap, keys, diagnostics };
+  return { ok: !diagnostics.some(item => item.severity === 'error'), modules, css: compiledCss, icons: iconMap, keys, tableKeys, plainKeys, diagnostics };
 }
 
 function syntaxDiagnostic(path: string, source: string, error: unknown): HyperTheatreDiagnostic {

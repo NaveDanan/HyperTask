@@ -14,7 +14,11 @@ export type HyperTheatreSchema = Record<string, Record<string, HyperTheatreField
 /** Lucide icon node data: [tag, attributes] pairs. */
 export type HyperTheatreIconNode = [string, Record<string, string>][];
 export interface HyperTheatreDiagnostic { code: 'syntax' | 'import' | 'export' | 'css'; file: string; line: number; message: string; severity: 'error' | 'warning' }
-export interface HyperTheatreCompiled { ok: boolean; modules: { path: string; code: string }[]; css: string; icons: Record<string, HyperTheatreIconNode>; keys: string[]; diagnostics: HyperTheatreDiagnostic[] }
+export interface HyperTheatreCompiled {
+  ok: boolean; modules: { path: string; code: string }[]; css: string; icons: Record<string, HyperTheatreIconNode>; keys: string[]; diagnostics: HyperTheatreDiagnostic[];
+  /** Capability keys ('db:books') that a capability hook reads (useTable('books')), and those a key-value hook reads by that name (useCollection('db:books')): two different stores. */
+  tableKeys?: string[]; plainKeys?: string[];
+}
 export type HyperTheatreFindingCode = 'compile' | 'runtime-error' | 'unhandled-rejection' | 'crash' | 'missing-module' | 'missing-component' | 'empty-render' | 'data-lost' | 'dropped-key' | 'csp-violation' | 'native-dialog' | 'timeout' | 'overflow-x' | 'contrast' | 'light-in-dark' | 'small-target' | 'tiny-text' | 'console-error';
 export interface HyperTheatreFinding { code: HyperTheatreFindingCode; detail: string; /** "App.tsx:31" */ at?: string }
 export interface HyperTheatreCheckResult { blocking: HyperTheatreFinding[]; warnings: HyperTheatreFinding[]; schema: HyperTheatreSchema; shots: { id: 'light' | 'narrow'; dataUrl: string }[] }
