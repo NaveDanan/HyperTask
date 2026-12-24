@@ -53,7 +53,7 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       {!online && <li>{tr('hyperApps.access.offline')}</li>}
     </ul>
     {failed && <p role="alert">{tr('hyperApps.access.failed')}</p>}
-    {actionFailed && !failed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}
+    {actionFailed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}
     {panel && <>
       <p className="ha-row ha-muted"><HardDrive aria-hidden="true" />{tr('hyperApps.access.used', { namedArgs: { used: hyperAppBytesText(panel.usage, locale) } })}</p>
       <h3>{tr('hyperApps.access.answers')}</h3>

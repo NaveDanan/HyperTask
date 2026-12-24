@@ -120,7 +120,7 @@ Calls waiting on the same grant share one card. Closing the card refuses the cal
 
 ### Lifecycle hooks
 
-Every hook except `dirty`, `usage` and `panel` gets the store with `emit(event, data)`, which reaches every open
+`commit`, `discard`, `forget`, `revoked` and `act` get the store with `emit(event, data)`, which reaches every open
 session of the app (none during Delete and quit, which close them first).
 
 | Hook | When |
