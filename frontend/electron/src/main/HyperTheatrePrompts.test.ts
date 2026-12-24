@@ -30,6 +30,10 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(text).toContain('only through what the hyper module exports, as the capability rules below describe');
     // Stays true as capabilities land: no list of today's capabilities in the general rules.
     expect(text).not.toMatch(/today saveFile|Apps cannot print/);
+    // A web address goes through request() from 'hyper'; every other way out stays closed.
+    expect(hyperAppPromptRules()).toContain('request(url, options)');
+    expect(text).toContain("a web address is reached only by passing it to request() from 'hyper'. No fetch, XMLHttpRequest, WebSocket or EventSource, no external images, fonts or stylesheets");
+    expect(text).not.toMatch(/no URLs/i);
     for (const entry of HYPER_THEATRE_TYPES) expect(text).toContain(entry.signature);
     expect(text).toContain('These components ignore children and take their content through props: Tabs, Opening,');
     for (const world of HYPER_THEATRE_WORLDS) expect(text).toContain(`- ${world}:`);

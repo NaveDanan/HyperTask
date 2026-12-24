@@ -41,7 +41,7 @@ const PACKAGE_HINTS: [RegExp, string][] = [
   [/^canvas-confetti$|^react-confetti/, "Use celebrate() from 'hyper'."],
   [/^react-dom(\/client)?$/, "Do not mount the app: App.tsx only needs `export default function App()`; the host renders it."],
   [/^zustand$|^jotai$|^redux|^@reduxjs\//, "Keep state in React, records in useTable and settings in useStored from 'hyper'."],
-  [/^axios$|^swr$|^@tanstack\//, 'Apps cannot fetch directly. Keep records in useTable and settings in useStored.'],
+  [/^axios$|^swr$|^@tanstack\//, "Keep records in useTable and settings in useStored from 'hyper'."],
 ];
 /** Common invented hyper names mapped to the real export (edit distance cannot find these). */
 const HYPER_ALIASES: Record<string, string> = {

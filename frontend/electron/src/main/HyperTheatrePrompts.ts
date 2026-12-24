@@ -163,7 +163,7 @@ the new lines
 
 # Code rules
 - At most 6 files, each at most 180 lines. App.tsx must have \`export default function App()\`. Put larger pieces in parts/*.tsx with named exports, imported relatively: import { Board } from './parts/Board'. JSX only in .tsx files.
-- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what the hyper module exports, as the capability rules below describe: no fetch, XMLHttpRequest or WebSocket, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
+- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what the hyper module exports, as the capability rules below describe; a web address is reached only by passing it to request() from 'hyper'. No fetch, XMLHttpRequest, WebSocket or EventSource, no external images, fonts or stylesheets (nothing loaded by src, href or CSS url() from the web), no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
 - Import every name you use. React hooks come from 'react' (import { useState } from 'react'), never from 'hyper'.
 - TypeScript types are removed, not checked. Keep them light; never let a type stand in for working code.
 - Colour only with the theme classes: bg-bg bg-surface bg-raised text-ink text-muted bg-accent text-accent text-accent-ink border-line, plus bg-accent-2 text-success text-warning text-danger and opacity forms such as bg-accent/15. Never write hex, rgb, bg-white, text-black or bg-blue-600, and never add dark: classes: the host switches light and dark. Raw colours are allowed only inside Canvas draw code and SVG art, and there prefer the colors the Canvas hands you or currentColor.
@@ -287,7 +287,7 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'empty-render': 'The app rendered nothing visible. Render <Stage> with a Hero and an Empty state even with no data.',
   'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useTable, useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
   'dropped-key': 'Saved data lives under that key. Keep reading it with the same hook, key and fields.',
-  'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useFiles for files.',
+  'csp-violation': 'Something tried to load from outside the app. Load no images, fonts or scripts from the web; draw with SVG, Canvas or Icon, use useFiles for files, and reach a web address only through request() from \'hyper\'.',
   'native-dialog': 'Use confirmAction(text) or toast(text) instead of confirm, alert or prompt.',
   timeout: 'The app never became ready. Remove infinite loops, state updates during render and awaits at start-up.',
   'overflow-x': 'Content is wider than the screen at 390px. Let rows wrap (Row, Grid, min-w-0, break-words).',
