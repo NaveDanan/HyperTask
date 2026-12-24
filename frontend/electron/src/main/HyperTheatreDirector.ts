@@ -64,10 +64,12 @@ const ABILITIES = ['saveFile', 'removeBackground'] as const;
 export function hyperTheatreUngatedFindings(app: HyperAppCode, compiled: HyperTheatreCompiled): HyperTheatreFinding[] {
   const found: HyperTheatreFinding[] = [];
   const sources = Object.values(app.files).join('\n');
+  // `can`, or the name an import gives it (import { can as caps } from 'hyper').
+  const gates = ['can', ...[...sources.matchAll(/\bcan\s+as\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]!)].map(gate => gate.replace(/\$/g, '\\$')).join('|');
   for (const name of ABILITIES) {
     // Babel's CommonJS output reads every 'hyper' import (also the ones the compiler adds) as _hyper.name.
     const module = compiled.modules.find(item => new RegExp(`\\b_hyper\\d*\\.${name}\\b`).test(item.code));
-    if (!module || new RegExp(`\\bcan\\s*(?:\\?\\.|\\.)\\s*${name}\\b|\\bcan\\s*\\[\\s*['"\`]${name}`).test(sources)) continue;
+    if (!module || new RegExp(`(?<![\\w$])(?:${gates})\\s*(?:\\?\\.|\\.)\\s*${name}\\b|(?<![\\w$])(?:${gates})\\s*\\[\\s*['"\`]${name}`).test(sources)) continue;
     const lines = (app.files[module.path] ?? '').split('\n'), uses = (text: string) => new RegExp(`\\b${name}\\b`).test(text);
     const line = lines.findIndex(text => uses(text) && !/^\s*import\b/.test(text)) + 1 || lines.findIndex(uses) + 1 || 1;
     found.push({ code: 'compile', at: `${module.path}:${line}`,
@@ -217,6 +219,12 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
         for (const key of previousKeys) if (!key.startsWith('_') && !kept.has(key))
           result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads the storage key "${key}", where the person's saved data lives. Keep reading it with the same hook, key and fields.` });
+        // A renamed field hides the values saved records keep; a warning, since the person may have asked to remove it.
+        for (const [key, fields] of Object.entries(previous?.schema ?? {})) {
+          const now = result.schema[key];
+          if (now && !key.startsWith('_')) for (const [field, type] of Object.entries(fields)) if (now[field] !== type)
+            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the ${type} field "${field}" of "${key}", where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
+        }
       }
     }
     emit({ kind: 'check', mode: 'interact', clean: !result.blocking.length && !result.warnings.length, errors: result.blocking.length, warnings: result.warnings.length });
@@ -260,8 +268,10 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     }
     const applied = hyperTheatreApply(start, blocks);
     const extra = problemFindings(applied.problems);
-    if (!blocks.length) extra.push({ code: 'compile', detail: 'The reply contained no <file> or <edit> blocks. Reply in the block format only.' });
-    else if (previous && !applied.changed.length && !applied.problems.length)
+    // A rename or new world may come as the <app> header alone.
+    const restyled = !!previous && Object.entries(header).some(([key, value]) => value !== undefined && value !== previous[key as keyof HyperAppCode]);
+    if (!blocks.length && !restyled) extra.push({ code: 'compile', detail: 'The reply contained no <file> or <edit> blocks. Reply in the block format only.' });
+    else if (previous && !restyled && !applied.changed.length && !applied.problems.length)
       extra.push({ code: 'compile', detail: 'The reply changed nothing. Make the change the request asks for.' });
     assembled = compose(applied.files);
     plan(2, 'in_progress');
@@ -311,7 +321,10 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
 
   // Publish only a take that nothing blocks; never a cancelled build or a placeholder-only draft.
   if (best && !best.result.blocking.length && stopped?.reason !== 'cancelled') {
-    const schema = mergeSchema(keptSchema(), best.result.schema, keySchema(best.keys));
+    const kept = keptSchema();
+    // Declared fields replace the old ones, so a field the person asked to remove does not warn in every later revision.
+    for (const key of Object.keys(best.result.schema)) if (kept[key]) kept[key] = {};
+    const schema = mergeSchema(kept, best.result.schema, keySchema(best.keys));
     const app: HyperAppCode = { ...best.app };
     if (schema) app.schema = schema; else delete app.schema;
     const source = sourceOf(hyperParseAppCode(sourceOf(app)));

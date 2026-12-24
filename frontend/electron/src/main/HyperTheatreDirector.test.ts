@@ -157,6 +157,22 @@ describe('buildHyperTheatre', () => {
     expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives under these storage keys: "books"');
   });
 
+  it('publishes a revision that only renames the app through its header', async () => {
+    const previous = (await run([app('x')]).result).app!;
+    const result = await run(['<app name="Reading log">\n</app>'], { previous }).result;
+    expect(parse(result.app)).toMatchObject({ name: 'Reading log', files: parse(previous).files });
+  });
+
+  it('asks once to keep a saved field a revision renamed, and publishes the fields the app declares', async () => {
+    const previous = (await run([app('x')]).result).app!;
+    const renaming: HyperTheatreChecker = async (candidate, compiled, signal) => ({ ...await checker()(candidate, compiled, signal),
+      schema: Object.values(candidate.files).join('\n').includes('NAMEFIELD') ? { books: { name: 'text' } } : { books: { title: 'text' } } });
+    const h = run([edit('<Stage>x</Stage>', '<Stage>NAMEFIELD</Stage>'), 'The person asked for it.'], { previous, checker: renaming });
+    const result = await h.result;
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the text field "title" of "books"');
+    expect(parse(result.app).schema).toEqual({ books: { name: 'text' } });
+  });
+
   it('keeps the previous world and hue unless the header sets them', async () => {
     const base = parse((await run([app('x')]).result).app);
     const previous = JSON.stringify({ ...base, world: 'ink', hue: 120 });
@@ -275,6 +291,7 @@ describe('hyperTheatreUngatedFindings', () => {
   it('accepts a gate anywhere in the app and ignores look-alikes', async () => {
     expect(await check(source({ 'App.tsx': "import { Stage, can } from 'hyper';\nimport { Export } from './parts/Export';\nexport default function App() { return <Stage>{can.saveFile ? <Export /> : null}</Stage>; }\n",
       'parts/Export.tsx': "import { Button, saveFile } from 'hyper';\nexport function Export() { return <Button onClick={() => saveFile('a.txt', 'x')}>Save</Button>; }\n" }))).toEqual([]);
+    expect(await check(source({ 'App.tsx': "import { Stage, Button, can as caps, saveFile } from 'hyper';\nexport default function App() { return <Stage>{caps.saveFile && <Button onClick={() => saveFile('a.txt', 'x')}>Save</Button>}</Stage>; }\n" }))).toEqual([]);
     expect(await check(source({ 'App.tsx': "import { Stage } from 'hyper';\nconst saveFile = (name: string) => name;\nexport default function App() { return <Stage>{saveFile('a')}</Stage>; }\n" }))).toEqual([]);
   }, 30000);
 });
