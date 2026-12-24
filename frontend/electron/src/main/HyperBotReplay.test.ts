@@ -561,7 +561,11 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
    */
   async function attached(request: string, steps: Step[], options: { attach?: boolean; uploads?: { name: string; data?: Buffer }[]; templates?: boolean;
     /** An earlier message that attaches the files (answered "Noted."); the request then attaches none. */ earlier?: string;
-    /** Stop the run when HyperTask starts checking the lines of a saved file with this name. */ stopOnCheck?: string } = {}) {
+    /** Stop the run when HyperTask starts checking the lines of a saved file with this name. */ stopOnCheck?: string;
+    /** Changes what a tool returns (a review finding the made-up file cannot produce), before HyperTask checks it. */
+    tamper?: (tool: string, args: Record<string, unknown>, value: unknown) => unknown;
+    /** HyperTask projects by id, each holding a copy of the made-up letter under `letter`. */
+    projects?: { id: string; letter: string }[] } = {}) {
     const workspace = workspaceRoot();
     const templates = options.templates ? new HyperBotArtifactTemplates(fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bot-replay-templates-'))) : undefined;
     if (templates) roots.push(templates.root);
@@ -586,7 +590,13 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
         return { message, finishReason: 'stop' };
       },
     };
-    const tools = [...hyperBotFileTools(workspace), ...hyperBotArtifactTools(workspace, bridge), ...(templates ? hyperBotArtifactTemplateTools(workspace, bridge, templates) : [])];
+    const tamper = options.tamper;
+    const projects = options.projects ?? [];
+    const resolveProject = async (id: string) => projects.some(project => project.id === id) ? { id, name: `Project ${id.slice(0, 4)}` } : null;
+    for (const project of projects) workspace.createInScope({ kind: 'project', projectId: project.id }, project.letter, await brandedLetter(), 'docx');
+    const tools = [...hyperBotFileTools(workspace), ...hyperBotArtifactTools(workspace, bridge, projects.length ? resolveProject : undefined), ...(templates ? hyperBotArtifactTemplateTools(workspace, bridge, templates) : [])]
+      .map(tool => !tamper ? tool : { ...tool, run: async (...call: Parameters<typeof tool.run>) =>
+        tamper(tool.name, call[0] as Record<string, unknown>, await (tool.run as (...a: typeof call) => Promise<unknown>)(...call)) });
     const registry: HyperBotsToolRegistry = {
       get: name => tools.find(tool => tool.name === name),
       specs: names => names.flatMap(name => tools.filter(tool => tool.name === name)
@@ -598,7 +608,7 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       return lines(file, lineSignal);
     };
     const runtime = new HyperBotsRuntime({ store, engine, workspace, tools: registry, officeLines, defaultModel: async () => 'small-free-model',
-      ...(templates && { artifactTemplates: templates }) });
+      ...(templates && { artifactTemplates: templates }), ...(projects.length && { resolveProject }) });
     runtime.saveSettings({
       version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1,
       projectDocumentsVersion: 1, liveExcelVersion: 1, projectCreationVersion: 1, mailOrganizeVersion: 1,
@@ -621,6 +631,12 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       await runtime.post({ roomId: `dm-${BOT}`, text: request, clientMessageId: randomUUID(), ...(templates && { templateChat: true }),
         ...(options.attach !== false && !options.earlier && { uploads }) });
       await runtime.idle();
+      // A write to a project waits for the owner's approval card: the owner approves each one.
+      for (let card = store.listApprovals().find(approval => approval.status === 'pending'); projects.length && card;
+        card = store.listApprovals().find(approval => approval.status === 'pending')) {
+        runtime.decide(card.id, true);
+        await runtime.idle();
+      }
       // A Stop finishes (and posts its message) after the run's work settles.
       await stopping;
       await runtime.idle();
@@ -848,6 +864,43 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(reply?.botDraft).toBe('The whole letter is translated.');
   }, 120_000);
 
+  it('keeps a draft fault (a blank left) on a cleanup of that draft, which changes no text', async () => {
+    const strip = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'comments_strip', inputName: 'English-letter-he.docx', outputName: 'clean.docx', destination: 'bot' } };
+    const placeholder = { level: 'fault', code: 'placeholder', block: 'p1', part: 'word/document.xml', text: '[DATE]', message: 'Line p1 still holds the blank [DATE].' };
+    const tamper = (tool: string, args: Record<string, unknown>, value: unknown) => {
+      if (tool !== 'bot_artifact_edit' || args.outputName !== 'English-letter-he.docx') return value;
+      const result = value as { review?: { version: number; findings: unknown[] } };
+      return { ...result, review: { version: 1, sha256: '', ...result.review, findings: [...(result.review?.findings ?? []), placeholder] } };
+    };
+    const { reply } = await attached(request, [plainHebrew, translateByIds(), strip, 'The letter is clean.'], { tamper });
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['clean.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'clean.docx', faults: [expect.objectContaining({ code: 'placeholder', text: '[DATE]' })] })]);
+    expect(reply?.botDraft).toBe('The letter is clean.');
+  }, 120_000);
+
+  it('checks only the attached file asked to be translated for lines left in the source language', async () => {
+    const uploads = [{ name: 'English-letter.docx' }, { name: 'report.docx' }];
+    const ask = 'Translate English-letter.docx into Hebrew and keep the design; also fix the typo in report.docx, keeping report.docx in English.';
+    const fixReport = (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      const line = lines.find(row => row.text.startsWith('Thank you'))!;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'report.docx', outputName: 'report-fixed.docx', destination: 'bot',
+        edits: [{ id: line.id, text: 'Thank you for visiting our garden design studio last week!' }] } };
+    };
+    const { store, reply } = await attached(ask, [plainHebrew, translateByIds(), { name: 'bot_artifact_inspect', args: { name: 'report.docx', action: 'extract' } }, fixReport, 'Both are done.'], { uploads });
+    expect(reply?.fileChecks?.map(check => [check.name, check.faults.map(fault => fault.code)])).toEqual([['English-letter-he.docx', []], ['report-fixed.docx', []]]);
+    expect(reply?.text).toBe('Both are done.');
+    // The letter's translation was checked; the report's lines were not.
+    const reviews = store.listApprovals().filter(approval => approval.tool === 'bot_artifact_edit')
+      .map(approval => (JSON.parse(approval.result!) as { review: { translation?: unknown } }).review.translation);
+    expect(reviews).toEqual([{ language: 'he', notDone: [], notDoneCount: 0 }, undefined]);
+    // A managed rewrite of the file kept in English is not sent to the line edits: only the one to translate is.
+    const rewrite = await attached('Translate English-letter.docx into Hebrew and keep the design; also rewrite report.docx in a warmer tone, keeping it in English.',
+      [{ name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'report.docx', outputName: 'report-warm.docx', destination: 'bot' } }, 'Stopped.'], { uploads });
+    expect(rewrite.store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'failed']]);
+    expect(String(rewrite.seen.results.at(-1)?.error)).toMatch(/no model for a managed rewrite/);
+  }, 120_000);
+
   it('says no file was saved when the owner stops right after a refused new document', async () => {
     const { reply } = await attached(request, [plainHebrew, seen => { seen.stop(); return translateByIds()(seen); }]);
     expect(reply?.runEnd).toMatchObject({ cause: 'stopped' });
@@ -946,6 +999,27 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(store.listApprovals()).toEqual([]);
     expect(workspace.list(BOT).map(file => file.name).filter(name => name.endsWith('.docx'))).toEqual(['English-letter.docx']);
     expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was saved\. A managed rewrite cannot translate "English-letter\.docx" into Hebrew/);
+  }, 120_000);
+
+  it('does not let line edits of a same-named file in another project finish a failed rewrite', async () => {
+    const [first, second] = [randomUUID(), randomUUID()];
+    const ask = 'Rewrite letter.docx in a warmer tone and keep the design.';
+    const lineEdit = (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      const line = lines.find(row => row.text.startsWith('Thank you'))!;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName: 'Warm.docx', destination: 'project', projectId: second,
+        edits: [{ id: line.id, text: 'It was a real pleasure to welcome you to our studio last week.' }] } };
+    };
+    const { workspace, store, reply } = await attached(ask, [
+      { name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'letter.docx', outputName: 'Warm.docx', destination: 'project', projectId: first } },
+      { name: 'bot_artifact_inspect', args: { name: 'letter.docx', action: 'extract', projectId: second } },
+      lineEdit,
+      'Warm.docx is ready.',
+    ], { attach: false, projects: [{ id: first, letter: 'letter.docx' }, { id: second, letter: 'letter.docx' }] });
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([
+      ['bot_artifact_edit', 'failed'], ['bot_artifact_inspect', 'done'], ['bot_artifact_edit', 'failed']]);
+    expect(workspace.listScope({ kind: 'project', projectId: second }).map(file => file.name)).toEqual(['letter.docx']);
+    expect(reply?.text).not.toBe('Warm.docx is ready.');
   }, 120_000);
 
   it('lets exact line edits finish the job after a managed rewrite failed', async () => {

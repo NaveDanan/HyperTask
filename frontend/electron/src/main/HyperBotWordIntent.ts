@@ -111,6 +111,23 @@ export const hyperBotIsWordName = (name: unknown) => typeof name === 'string' &&
  * request mentions; every file when it mentions none.
  */
 export function hyperBotNamedFiles<T extends { name: string }>(files: readonly T[], request: string): T[] {
+  const named = namedOnly(files, request);
+  return named.length ? named : [...files];
+}
+
+/**
+ * The files a translation is asked for: those named in a sentence or clause that asks to translate ("Translate
+ * letter.docx into Hebrew; also fix report.docx, keeping it in English" is about letter.docx), else every file the
+ * request is about.
+ */
+export function hyperBotTranslationFiles<T extends { name: string }>(files: readonly T[], request: string): T[] {
+  const clauses = request.normalize('NFC').split(/[.;!?]+(?=\s|$)|\n/).filter(clause => TRANSLATE.test(clause) || INTO_HEBREW.test(clause) || INTO_ENGLISH.test(clause));
+  const named = new Set(clauses.flatMap(clause => namedOnly(files, clause)));
+  return named.size ? files.filter(file => named.has(file)) : hyperBotNamedFiles(files, request);
+}
+
+/** The files `request` names by whole name, else by name without extension; none when it names none. */
+function namedOnly<T extends { name: string }>(files: readonly T[], request: string): T[] {
   const text = request.normalize('NFC');
   // A whole file name wins over a name without its extension; each is matched as a whole word, so "letter.docx" is
   // not named by "newsletter.docx" and "letter" is not named by "letters".
@@ -127,8 +144,7 @@ export function hyperBotNamedFiles<T extends { name: string }>(files: readonly T
   };
   const named = pick(files.map(file => ({ file, name: file.name })));
   if (named.length) return named;
-  const stems = pick(files.map(file => ({ file, name: file.name.normalize('NFC').replace(/\.[a-z0-9]+$/i, '') })).filter(row => row.name.length >= 3));
-  return stems.length ? stems : [...files];
+  return pick(files.map(file => ({ file, name: file.name.normalize('NFC').replace(/\.[a-z0-9]+$/i, '') })).filter(row => row.name.length >= 3));
 }
 
 /** Whether a request names a file by its whole name, as a whole word. */

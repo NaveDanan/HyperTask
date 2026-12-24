@@ -39,7 +39,7 @@ import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { hyperBotArtifactTemplateIdFor, type HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { HyperBotArtifactTemplateId, HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateFormat } from '@shared/HyperBotTemplates';
 import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft, hyperBotNamedTemplate, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
-import { hyperBotIsWordName, hyperBotLineLanguage, hyperBotLinePage, hyperBotMentionsFile, hyperBotNamedFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine, type HyperBotWordIntent } from './HyperBotWordIntent';
+import { hyperBotIsWordName, hyperBotLineLanguage, hyperBotLinePage, hyperBotMentionsFile, hyperBotNamedFiles, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine, type HyperBotWordIntent } from './HyperBotWordIntent';
 import { hyperWordDesign, hyperWordDesignFindings, hyperWordDesignLost } from './HyperWordDesign';
 import { HYPER_WORD_NOT_DONE_IDS, hyperWordReviewWith, type HyperWordReviewFinding, type HyperWordReviewReceipt } from './HyperWordReview';
 import { hyperBotFileChecks, hyperBotFileCheckText } from './HyperBotFileChecks';
@@ -2299,6 +2299,7 @@ export class HyperBotsRuntime {
 
   /** Managed rewrites of this run, and those whose output no later rewrite saved. */
   private unfinishedRewrites(runId: string) {
+    const run = this.store.getRun(runId) ?? undefined;
     const all = this.store.listApprovals({ runId });
     const at = new Map(all.map((approval, index) => [approval.id, index]));
     const managed = all.filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
@@ -2312,7 +2313,7 @@ export class HyperBotsRuntime {
     // A rewrite whose source was then saved by exact line edits (the way on after a failed rewrite) is finished. Only
     // line edits made after it count: an earlier edit of the same source does not finish a later failed rewrite.
     return { managed, incomplete: managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)) &&
-      !lineEdits.some(done => at.get(done.id)! > at.get(approval.id)! && this.sameEditSource(approval.args, done.args as Record<string, unknown>))) };
+      !lineEdits.some(done => at.get(done.id)! > at.get(approval.id)! && this.sameEditSource(run, approval.args, done.args as Record<string, unknown>))) };
   }
 
   /**
@@ -2335,11 +2336,19 @@ export class HyperBotsRuntime {
   }
 
   /** Two bot_artifact_edit calls read the same source: the same format and inputName, or the same saved template. */
-  private sameEditSource(a: unknown, b: Record<string, unknown>) {
+  private sameEditSource(run: HyperBotsRun | undefined, a: unknown, b: Record<string, unknown>) {
     const prior = a && typeof a === 'object' ? a as Record<string, unknown> : {};
     const key = (value: unknown) => typeof value === 'string' ? value.normalize().toLowerCase() : null;
-    return prior.format === b.format && key(prior.inputName) === key(b.inputName) && key(prior.templateId) === key(b.templateId) &&
-      (key(prior.inputName) !== null || key(prior.templateId) !== null);
+    if (prior.format !== b.format || key(prior.inputName) !== key(b.inputName) || key(prior.templateId) !== key(b.templateId) ||
+      (key(prior.inputName) === null && key(prior.templateId) === null)) return false;
+    if (key(prior.inputName) === null) return true;
+    // The same name in two places (two projects, or a project and the bot's files) is two files: compare where each
+    // call reads it from, as its input locator does.
+    const one = run && this.editInput(run, prior), two = run && this.editInput(run, b);
+    const where = (scope: HyperBotFileScope) => scope.kind === 'project' ? `project:${scope.projectId}` : `bot:${scope.botId}`;
+    if (one && two) return where(one.scope) === where(two.scope) && one.name === two.name;
+    const destination = (args: Record<string, unknown>) => args.destination === 'project' ? args.projectId ?? null : null;
+    return destination(prior) === destination(b);
   }
 
   /** The owner's request for the Word files attached to this run's request (HyperBotWordIntent); undefined without one. */
@@ -2415,17 +2424,23 @@ export class HyperBotsRuntime {
    * attachment, so one more step cannot hide what the draft lost.
    */
   private designOrigin(run: HyperBotsRun, input: { scope: HyperBotFileScope; name: string }): HyperBotAttachment | undefined {
+    const source = this.draftReceipt(run, input)?.design?.source;
+    return source === undefined ? undefined : this.wordUploads(run).find(file => file.name === source);
+  }
+
+  /** The review receipt of the last create or edit of this run that saved `input` (a draft of this run), if any. */
+  private draftReceipt(run: HyperBotsRun, input: { scope: HyperBotFileScope; name: string }): HyperWordReviewReceipt | undefined {
     const projectId = input.scope.kind === 'project' ? input.scope.projectId : undefined;
-    let source: string | undefined;
+    let receipt: HyperWordReviewReceipt | undefined;
     for (const approval of this.store.listApprovals({ runId: run.id, status: ['done'] })) {
       if (!approval.result || !['bot_create_file', 'bot_artifact_create', 'bot_artifact_edit'].includes(approval.tool)) continue;
       try {
-        const result = JSON.parse(approval.result) as { file?: { name?: unknown; projectId?: unknown }; review?: { design?: { source?: unknown } } };
+        const result = JSON.parse(approval.result) as { file?: { name?: unknown; projectId?: unknown }; review?: HyperWordReviewReceipt };
         if (result.file?.name !== input.name || (result.file.projectId ?? undefined) !== projectId) continue;
-        source = typeof result.review?.design?.source === 'string' ? result.review.design.source : undefined;
+        receipt = result.review?.version === 1 && Array.isArray(result.review.findings) ? result.review : undefined;
       } catch { /* not a file result */ }
     }
-    return source === undefined ? undefined : this.wordUploads(run).find(file => file.name === source);
+    return receipt;
   }
 
   /**
@@ -2444,6 +2459,7 @@ export class HyperBotsRuntime {
     if ((creates && (!attached.intent.editInPlace || !unedited.length)) || (rewrite && !attached.intent.translate)) return;
     const key = (name: unknown) => String(name).normalize().toLowerCase();
     const source = rewrite ? attached.all.find(file => key(file.name) === key(call.inputName)) : unedited[0];
+    if (rewrite && source && !hyperBotTranslationFiles(attached.all, this.ownerTask(run)?.text ?? '').includes(source)) return;
     return source && { source, intent: attached.intent, rewrite, call };
   }
 
@@ -2510,6 +2526,9 @@ export class HyperBotsRuntime {
       const uploads = this.wordUploads(run);
       const intent = hyperBotWordIntent(request, uploads.map(upload => upload.name));
       const sources: { name: string; bytes: Buffer }[] = [];
+      // The attached files this file comes from (directly or through a draft of this run), when known.
+      const from: HyperBotAttachment[] = [];
+      const findings: HyperWordReviewFinding[] = [];
       const merge = edit && Array.isArray(args.inputNames);
       if (edit && typeof args.templateId === 'string') {
         const saved = this.deps.artifactTemplates?.reference(args.templateId);
@@ -2518,23 +2537,31 @@ export class HyperBotsRuntime {
         // The attached file it read; for a draft of this run, the attached file the draft was made from; else its input.
         const input = this.editInput(run, args);
         const upload = input && (input.upload ?? this.designOrigin(run, input));
+        if (upload) from.push(upload);
         if (upload) sources.push({ name: upload.name, bytes: workspace.readInScope(bot, upload.name, upload.digest) });
         else if (input) sources.push({ name: input.name, bytes: workspace.readInScope(input.scope, input.name) });
+        // A step that changes no text (removing comments, accepting changes) does not fix what its draft had wrong: the
+        // draft's other faults (a changed frame, a placeholder left) carry over; design and translation are checked anew.
+        if (input && !input.upload && args.action !== 'replace' && args.action !== 'rewrite') {
+          findings.push(...(this.draftReceipt(run, input)?.findings ?? [])
+            .filter(finding => finding.level === 'fault' && finding.code !== 'design_missing' && finding.code !== 'untranslated'));
+        }
       } else if (merge) {
         // A merge: compared with the attached files (or drafts of them) among its inputs, the closest one counting.
         for (const name of args.inputNames as unknown[]) {
           const input = this.editInput(run, { ...args, inputName: name });
           const upload = input && (input.upload ?? this.designOrigin(run, input));
+          if (upload) from.push(upload);
           if (upload) sources.push({ name: upload.name, bytes: workspace.readInScope(bot, upload.name, upload.digest) });
         }
         if (!sources.length) return value;
       } else if (!edit && !intent.newDocument) {
         // A new document while a Word file is attached and not yet edited: it is compared with the one it comes closest to.
         for (const upload of this.uneditedUploads(run, hyperBotNamedFiles(uploads, request))) {
+          from.push(upload);
           sources.push({ name: upload.name, bytes: workspace.readInScope(bot, upload.name, upload.digest) });
         }
       }
-      const findings: HyperWordReviewFinding[] = [];
       let design: HyperWordReviewReceipt['design'];
       const copy = sources.length ? await hyperWordDesign(output) : null;
       if (copy) {
@@ -2552,7 +2579,10 @@ export class HyperBotsRuntime {
         }
       }
       let translation: HyperWordReviewReceipt['translation'];
-      if (edit && intent.translate && this.deps.officeLines) {
+      // Only a file from an attached file the request asks to translate is checked for translation (another attached
+      // file the owner keeps in its language is not); a file of unknown origin is.
+      const translated = new Set(hyperBotTranslationFiles(uploads, request).map(upload => upload.name));
+      if (edit && intent.translate && this.deps.officeLines && (!from.length || from.some(upload => translated.has(upload.name)))) {
         // The file is already saved: its check finishes even if the owner stops the run meanwhile (bounded in time).
         const lines = await this.deps.officeLines({ scope, name: file.data.name, digest: file.data.digest }, AbortSignal.timeout(120_000));
         if (lines) {
@@ -3041,7 +3071,7 @@ export class HyperBotsRuntime {
       // the lines named, keep the design, and get the same review. They are the way on after a failed or stopped rewrite.
       const lineEditsOnSource = operation.action === 'replace' && Array.isArray(operation.edits) && operation.edits.length > 0 &&
         !(operation.replacements && typeof operation.replacements === 'object' && Object.keys(operation.replacements).length) &&
-        relatedRewrites.some(a => this.sameEditSource(a.args, operation));
+        relatedRewrites.some(a => this.sameEditSource(run, a.args, operation));
       // A failed rewrite that later line edits finished (unfinishedRewrites) no longer blocks: the recovered copy can be
       // edited further.
       const unfinished = new Set(this.unfinishedRewrites(run.id).incomplete.map(a => a.id));

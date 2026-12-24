@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hyperBotLineLanguage, hyperBotLinePage, hyperBotNamedFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine } from './HyperBotWordIntent';
+import { hyperBotLineLanguage, hyperBotLinePage, hyperBotNamedFiles, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine } from './HyperBotWordIntent';
 
 describe('hyperBotWordIntent: what the owner asked for an attached Word file', () => {
   it('reads the recorded request (W-design): a Hebrew translation that keeps the design is an edit in place', () => {
@@ -86,6 +86,19 @@ describe('hyperBotNamedFiles: the attached files a request is about', () => {
     const offer = [{ name: 'letter.docx' }, { name: 'Offer letter.docx' }];
     expect(hyperBotNamedFiles(offer, 'Translate Offer letter.docx into Hebrew.')).toEqual([{ name: 'Offer letter.docx' }]);
     expect(hyperBotNamedFiles(offer, 'Translate Offer letter.docx and letter.docx into Hebrew.')).toEqual(offer);
+  });
+});
+
+describe('hyperBotTranslationFiles: the attached files a translation is asked for', () => {
+  const files = [{ name: 'English-letter.docx' }, { name: 'report.docx' }];
+  it('takes the files named where the request asks to translate, not another file it keeps in its language', () => {
+    expect(hyperBotTranslationFiles(files, 'Translate English-letter.docx into Hebrew and keep the design; also fix the typo in report.docx, keeping report.docx in English.'))
+      .toEqual([{ name: 'English-letter.docx' }]);
+    expect(hyperBotTranslationFiles(files, 'Fix the typo in report.docx. Then put English-letter.docx into Hebrew.')).toEqual([{ name: 'English-letter.docx' }]);
+  });
+  it('falls back to the files the request is about when no translating sentence names one', () => {
+    expect(hyperBotTranslationFiles(files, 'Translate both attached files into Hebrew.')).toEqual(files);
+    expect(hyperBotTranslationFiles(files, 'Fix report.docx and translate it into Hebrew.')).toEqual([{ name: 'report.docx' }]);
   });
 });
 
