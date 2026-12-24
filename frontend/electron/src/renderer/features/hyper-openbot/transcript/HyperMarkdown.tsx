@@ -111,7 +111,7 @@ function directionalMarkdown() {
         // A brand name at the beginning of Hebrew prose can give auto direction the wrong base.
         node.properties.dir = isRtlProse && firstStrong === 'ltr' ? 'rtl' : 'auto';
       }
-      // Hebrew with numbers or English reorders a quoted value ("16 בספטמבר 20XX" read as "16 בספטמבר 24").
+      // Hebrew with numbers or English reorders a quoted value ("12 במרץ 20XX" read as "12 במרץ 8").
       // dir="auto" skips text inside bdi, so a block that gains one keeps the direction it had before.
       if (proseTags.has(node.tagName) && hasMixedDirection(text) && isolateValues(node, text) && node.properties.dir === 'auto') node.properties.dir = firstStrong;
     }

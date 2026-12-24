@@ -134,8 +134,8 @@ function arrowSideRanges(text: string, quoted: [number, number][]): [number, num
 /**
  * Where a value has to keep its own reading order, as [start, end) ranges in order and without overlap: in text that
  * mixes right-to-left letters with numbers or left-to-right letters, each quoted value (quote marks included), each
- * `code` span and each side of an arrow, to be shown in its own bidi isolate, so "16 בספטמבר 20XX" never reads as
- * "16 בספטמבר 24". `context` is the whole line or block the text belongs to (the text itself by default). A range never
+ * `code` span and each side of an arrow, to be shown in its own bidi isolate, so "12 במרץ 20XX" never reads as
+ * "12 במרץ 8". `context` is the whole line or block the text belongs to (the text itself by default). A range never
  * cuts through a person mention (@[name](mailto:…)), so the mention still shows as a chip.
  */
 export function textIsolatedRanges(text: string, context = text): [number, number][] {
