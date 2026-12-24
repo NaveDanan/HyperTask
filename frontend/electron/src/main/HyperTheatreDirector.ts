@@ -1,6 +1,7 @@
 import type { HyperAppBuildResult, HyperAppRequest } from '@shared/HyperApps';
 import type { HyperAgentEvent, HyperAgentEventPayload, HyperAgentPlanStatus } from '@shared/HyperAgent';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
+import { hyperAppCapabilityKeys } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperIsTheatreSource, hyperParseAppCode, type HyperAppCode } from '@shared/HyperAppCode';
 import {
   HYPER_THEATRE_FIELD_TYPES, HYPER_THEATRE_PLACEHOLDER,
@@ -227,14 +228,16 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning').map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
         result = { blocking: [...checked.blocking], warnings: [...compileWarnings, ...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
-        // A capability name ('db:books') belongs to its own hook (useTable('books')). useCollection('db:books') reads a
-        // different store, so reading the name only that way does not keep the table. The rule needs no memory of
-        // earlier sources, so a continued draft is held to it too. (An app confused by the old 'db:books' label still
-        // opens; its table holds the records it had before, and its next revision is sent back to the table.)
+        // A capability name ('db:books') belongs to its own hook: only a read with useTable('books') by name keeps it.
+        // useCollection('db:books') reads a different store and useTotals only counts, so neither does. The rule needs
+        // no memory of earlier sources, so a continued draft is held to it too. (An app confused by the old 'db:books'
+        // label still opens; its table holds the records it had before, and its next revision is sent back to it.)
         const plainNow = new Set(compiled.plainKeys ?? []), tableNow = new Set(compiled.tableKeys ?? []);
+        const prefixes = Object.values(hyperAppCapabilityKeys()).filter(Boolean);
         for (const key of previousKeys) if (!key.startsWith('_')) {
           const wrongHook = plainNow.has(key) && !tableNow.has(key);
-          if (!kept.has(key) || wrongHook) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}${wrongHook ? ` (${quoted(key)} in useCollection or useStored is a different store)` : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
+          const table = prefixes.some(prefix => key.startsWith(prefix));
+          if ((table ? !tableNow.has(key) : !kept.has(key)) || wrongHook) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}${wrongHook ? ` (${quoted(key)} in useCollection or useStored is a different store)` : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
         }
         // A renamed field hides the values saved records keep; a warning, since the person may have asked to remove it.
         for (const [key, fields] of Object.entries(previous?.schema ?? {})) {

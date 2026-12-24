@@ -190,6 +190,19 @@ describe('buildHyperTheatre', () => {
     expect(parse(restored.app).files['App.tsx']).toContain(table);
   });
 
+  it.each([
+    ['useCollection with useTotals still counting the table', "const b = useCollection('db:books'); const n = useTotals('books'); return <Stage>{b.items.length + n.count}</Stage>;"],
+    ['a useTable look-alike', "const other = { useTable: (name: string) => ({ rows: [name] }) }; const b = other.useTable('books'); return <Stage>{b.rows.length}</Stage>;"],
+    ['useCollection with the name built at run time', "const key = ['db', 'books'].join(':'); const b = useCollection(key, { fields: { title: 'text' } }); return <Stage>{b.items.length}</Stage>;"],
+  ])('sends back a revision that keeps a saved table only through %s', async (_kind, body) => {
+    const code = (text: string) => `import { Stage, useCollection, useTable, useTotals } from 'hyper';\nexport default function App() { ${text} }\n`;
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(table) }, schema: { 'db:books': { title: 'text' } } });
+    const result = await run([edit(table, body), 'I fixed it.'], { previous, compile: hyperTheatreCompile, checker: tables }).result;
+    expect(result).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('The app no longer reads useTable("books")') } });
+  });
+
   it('publishes a revision that only renames the app through its header', async () => {
     const previous = (await run([app('x')]).result).app!;
     const result = await run(['<app name="Reading log">\n</app>'], { previous }).result;

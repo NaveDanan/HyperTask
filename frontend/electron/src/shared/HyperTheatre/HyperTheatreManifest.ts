@@ -71,7 +71,7 @@ export const HYPER_THEATRE_TYPES: HyperTheatreManifestEntry[] = [
 ];
 export const HYPER_THEATRE_TYPE_NAMES: ReadonlySet<string> = new Set(HYPER_THEATRE_TYPES.map(entry => entry.name));
 
-/** Components that ignore children: their content goes through props (Tabs tabs[].content, Empty action, Stat value). */
+/** Components that take no children: their content goes through props (Tabs tabs[].content, Empty action, Stat value, Input value). */
 export const HYPER_THEATRE_CHILDLESS: ReadonlySet<string> = new Set([
   'Tabs', 'Opening', 'Input', 'Textarea', 'Select', 'Segmented', 'Switch', 'Checkbox', 'Slider', 'Stat', 'Progress', 'CountUp', 'Empty', 'Icon', 'Chart', 'Canvas',
 ]);

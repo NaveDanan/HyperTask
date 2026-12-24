@@ -168,6 +168,16 @@ describe('hyperTheatreCompile', () => {
     expect(types.diagnostics).toEqual([]);
     const result = await compile({ 'App.tsx': "import { Stage, HyperFile } from 'hyper';\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n" });
     expect(result.diagnostics.map(item => `${item.severity} ${item.file}:${item.line} ${item.message}`)).toEqual(['error App.tsx:3 "HyperFile" is a type, not a value: use it only in types, such as (file: HyperFile) => file.name.']);
+    // Imported with `type`, it is erased just the same.
+    for (const head of ["import type { HyperFile } from 'hyper';\nimport { Stage } from 'hyper';", "import { Stage, type HyperFile } from 'hyper';\n"]) {
+      const typed = await compile({ 'App.tsx': `${head}\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n` });
+      expect(typed.diagnostics.map(item => `${item.severity} ${item.line} ${item.message}`)).toEqual(['error 4 "HyperFile" is imported as a type, so it does not exist when the app runs. Use it only in types, or import a value without `type`.']);
+    }
+  });
+
+  it('asks for value or defaultValue when a form control is given children', async () => {
+    const result = await compile({ 'App.tsx': "import { Stage, Input } from 'hyper';\nexport default function App() {\n  return <Stage><Input label=\"Name\">Dana</Input></Stage>;\n}\n" });
+    expect(result.diagnostics.map(item => item.message)).toEqual(['<Input> takes no children. Pass that content through its props (see Input in the hyper module; value or defaultValue for its text), or put it next to <Input>.']);
   });
 
   it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
@@ -188,12 +198,12 @@ describe('hyperTheatreCompile', () => {
     expect(warnings).toEqual([
       expect.stringMatching(/^6 There is no icon "recyle-bin"; showing "[a-z0-9-]+" instead\. Use a Lucide icon name in kebab-case/),
       expect.stringMatching(/^6 There is no icon "calender"; showing "calendar" instead\./),
-      '7 <Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
-      '8 <Metric> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      '7 <Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      '8 <Metric> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
       expect.stringMatching(/^8 There is no icon "bookmrk"; showing "bookmark" instead\./),
-      '8 <H.Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      '8 <H.Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
       expect.stringMatching(/^8 There is no icon "setings"; showing "settings" instead\./),
-      '8 <Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      '8 <Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
     ]);
     // A correct name written in braces is bundled, not left to the dashed circle.
     expect(result.icons['calendar-days']).toBeDefined();
@@ -360,13 +370,17 @@ describe('hyperTheatreCompile', () => {
   });
 
   it('caches by content and hands out copies', async () => {
-    const files = { 'App.tsx': 'export default function App() { return <div className="p-4" />; }\n' };
+    const files = { 'App.tsx': "import { useTable, useCollection } from 'hyper';\nexport default function App() { useTable('t'); useCollection('db:p'); return <div className=\"p-4\" />; }\n" };
     const first = await compile(files);
+    const warnings = first.diagnostics.length;
     first.diagnostics.push({ code: 'css', file: 'x', line: 1, message: 'mutated', severity: 'error' });
     first.modules[0].code = 'mutated';
+    first.tableKeys!.push('db:mutated'); first.plainKeys!.push('db:mutated');
     const second = await compile({ ...files });
-    expect(second.diagnostics).toEqual([]);
+    expect(second.diagnostics).toHaveLength(warnings);
     expect(second.modules[0].code).not.toBe('mutated');
+    expect(second.tableKeys).toEqual(['db:t']);
+    expect(second.plainKeys).toEqual(['db:p']);
   });
 });
 

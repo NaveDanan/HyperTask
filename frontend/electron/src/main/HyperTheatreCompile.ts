@@ -56,6 +56,11 @@ const HYPER_ALIASES: Record<string, string> = {
 };
 /** Saved-data hooks whose literal first argument names a storage key: hook -> key prefix. */
 const KEY_HOOKS: Record<string, string> = { useCollection: '', useStored: '', ...hyperAppCapabilityKeys() };
+/** The hook that owns each capability prefix, the first to declare it (useTable for 'db:'); others only read it (useTotals). */
+const OWNER_HOOKS: ReadonlySet<string> = new Set(Object.entries(hyperAppCapabilityKeys()).filter(([, prefix], index, all) => all.findIndex(([, other]) => other === prefix) === index).map(([hook]) => hook));
+/** The first use of a name as a value, not in a type (a parameter type, an interface, `export type { X }`), or undefined. */
+const valueUse = (path: any, local: string) => path.scope.getBinding(local)?.referencePaths.find((ref: any) => !ref.findParent((up: any) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()
+  || (up.isExportSpecifier() && (up.node.exportKind === 'type' || up.parent.exportKind === 'type'))));
 
 let babelModule: Promise<Babel> | undefined;
 async function loadBabel(): Promise<Babel> {
@@ -76,6 +81,8 @@ function distance(a: string, b: string): number {
   }
   return previous[b.length];
 }
+/** Form controls among the childless components: their text is a value, never children. */
+const HYPER_FORM_CONTROLS: ReadonlySet<string> = new Set(['Input', 'Textarea', 'Select', 'Slider', 'Switch', 'Checkbox', 'Segmented']);
 /** hyper components whose `icon` prop is an icon name. */
 const HYPER_ICON_PROPS: ReadonlySet<string> = new Set(['Button', 'Stat', 'Empty']);
 /**
@@ -485,6 +492,11 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         const node = path.node, line = lineAt(node);
         protectedStrings.add(node.source);
         const values = node.specifiers.filter((s: any) => s.importKind !== 'type');
+        // A name imported with `type` is erased, so a use as a value would be undefined when the app runs.
+        for (const s of node.specifiers) if (node.importKind === 'type' || s.importKind === 'type') {
+          const used = valueUse(path, s.local.name);
+          if (used) diagnostic('export', lineAt(used.node), `"${s.local.name}" is imported as a type, so it does not exist when the app runs. Use it only in types, or import a value without \`type\`.`);
+        }
         if (node.importKind === 'type') return;
         // Only inline type specifiers: nothing to load at run time (Babel would keep a bare require).
         if (node.specifiers.length && !values.length) { path.remove(); return; }
@@ -499,8 +511,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             if (HYPER_THEATRE_MANIFEST_NAMES.has(name)) continue;
             // A type such as HyperFile imported without `type`: erased with the other types, so it may appear only in types.
             if (HYPER_THEATRE_TYPE_NAMES.has(name)) {
-              const used = path.scope.getBinding(s.local.name)?.referencePaths.find((ref: Path) => !ref.findParent((up: Path) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()
-                || (up.isExportSpecifier() && (up.node.exportKind === 'type' || up.parent.exportKind === 'type'))));
+              const used = valueUse(path, s.local.name);
               if (used) diagnostic('export', lineAt(used.node), `"${name}" is a type, not a value: use it only in types, such as (file: ${name}) => file.name.`);
               continue;
             }
@@ -575,7 +586,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // since an app may already keep its own data under such a key, and opening it recompiles it.
         const owner = fromHyper && typeof key === 'string' && !KEY_HOOKS[name] ? Object.entries(KEY_HOOKS).find(([, prefix]) => prefix && key.startsWith(prefix)) : undefined;
         if (owner && !facts.plainKeys.includes(key!)) facts.plainKeys.push(key!);
-        if (fromHyper && typeof key === 'string' && key && KEY_HOOKS[name] && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
+        if (fromHyper && typeof key === 'string' && key && OWNER_HOOKS.has(name) && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
         if (owner) diagnostic('export', lineAt(path.node), `"${key}" is the saved name of ${owner[0]}('${key!.slice(owner[1].length)}'). Read that table with ${owner[0]}('${key!.slice(owner[1].length)}', { fields }), not ${name}.`, 'warning');
         if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },
@@ -609,7 +620,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         }
         const element = path.parentPath.node;
         if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && (node.attributes.some((attribute: any) => t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'children' })) || element.children?.some((child: any) => t.isJSXText(child) ? child.value.trim() : !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression)))))
-          diagnostic('export', lineAt(node), `<${shown}> does not show children. Pass that content through its props (see ${tag} in the hyper module), or put it next to <${tag}>.`, 'warning');
+          diagnostic('export', lineAt(node), `<${shown}> takes no children. Pass that content through its props (see ${tag} in the hyper module${HYPER_FORM_CONTROLS.has(tag) ? '; value or defaultValue for its text' : ''}), or put it next to <${tag}>.`, 'warning');
         node.attributes = node.attributes.filter((attribute: any) => !(t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'data-hyper-at' })));
         const value = t.stringLiteral(`${file}:${lineAt(node)}`);
         protectedStrings.add(value);
@@ -732,7 +743,7 @@ const cache = new Map<string, Promise<HyperTheatreCompiled>>();
 const CACHE_SIZE = 16;
 const order = (paths: string[]) => [...paths].sort((a, b) => (a === 'App.tsx' ? -1 : b === 'App.tsx' ? 1 : a < b ? -1 : a > b ? 1 : 0));
 const copy = (compiled: HyperTheatreCompiled): HyperTheatreCompiled => ({
-  ...compiled, modules: compiled.modules.map(module => ({ ...module })), icons: { ...compiled.icons }, keys: [...compiled.keys], diagnostics: compiled.diagnostics.map(item => ({ ...item })),
+  ...compiled, modules: compiled.modules.map(module => ({ ...module })), icons: { ...compiled.icons }, keys: [...compiled.keys], tableKeys: compiled.tableKeys && [...compiled.tableKeys], plainKeys: compiled.plainKeys && [...compiled.plainKeys], diagnostics: compiled.diagnostics.map(item => ({ ...item })),
 });
 
 /** Compile a version 3 app: Babel per ts/tsx file, Tailwind CSS, icons, storage keys, diagnostics. */
