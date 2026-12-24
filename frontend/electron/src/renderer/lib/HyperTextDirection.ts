@@ -66,13 +66,22 @@ const LETTER_AT = /^\p{L}$/u;
 /** Each opening quote and the marks that close it. */
 const QUOTES: Record<string, string> = { '"': '"', '“': '”', '”': '”', '„': '“”', '«': '»', '`': '`' };
 const ARROW = /→|←|⇒|⇐|⟶|⟵|->|=>|<-/g;
-/** Where the text beside an arrow stops: a list marker, a dash between words, a colon, a semicolon or brackets. */
-const SIDE_END = /^\s*(?:[-*•]|\d+[.)])\s|\s[—–-]\s|[—–]|:\s|[;()[\]{}]/g;
+/** Where the text beside an arrow stops: a line end, a list marker, a dash between words, a colon, a semicolon or brackets. */
+const SIDE_END = /\n|^\s*(?:[-*•]|\d+[.)])\s|\s[—–-]\s|[—–]|:\s|[;()[\]{}]/g;
 
-const isLetter = (character: string | undefined) => !!character && LETTER_AT.test(character);
-/** A straight double quote inside a Hebrew acronym (דו"ח, ש"ח) is a gershayim, not a quote mark. */
-const isGershayim = (text: string, index: number) =>
-  text[index] === '"' && isLetter(text[index - 1]) && isLetter(text[index + 1]) && !isLetter(text[index + 2]);
+const isRtlLetter = (character: string | undefined) => !!character && LETTER_AT.test(character) && RTL_LETTER.test(character);
+/**
+ * A straight double quote between two Hebrew letters is a gershayim (דו"ח, דו"חות, ש"ח, צה"ל), not a quote mark, unless
+ * it follows a prefix of up to three letters and opens a longer word (ב"קובץ", ובה"דוח").
+ */
+function isGershayim(text: string, index: number) {
+  if (text[index] !== '"' || !isRtlLetter(text[index - 1]) || !isRtlLetter(text[index + 1])) return false;
+  let before = index;
+  while (isRtlLetter(text[before - 1])) before -= 1;
+  let after = index + 1;
+  while (isRtlLetter(text[after])) after += 1;
+  return !(/^[בוהשכלמ]{1,3}$/.test(text.slice(before, index)) && after - index > 2);
+}
 
 /** Right-to-left letters together with numbers or left-to-right letters, where the bidi algorithm can reorder a value. */
 export function hasMixedDirection(text: string): boolean {
@@ -113,23 +122,16 @@ function arrowSideRanges(text: string, quoted: [number, number][]): [number, num
 }
 
 /**
- * Text cut where a value has to keep its own reading order: in a line that mixes right-to-left letters with numbers or
- * left-to-right letters, each quoted value (quote marks included), each `code` span and each side of an arrow is
- * marked to be shown in its own bidi isolate, so "16 בספטמבר 20XX" never reads as "16 בספטמבר 24". `context` is the
- * whole line or block the text belongs to (the text itself by default). The pieces joined are the text unchanged.
+ * Where a value has to keep its own reading order, as [start, end) ranges in order and without overlap: in text that
+ * mixes right-to-left letters with numbers or left-to-right letters, each quoted value (quote marks included), each
+ * `code` span and each side of an arrow, to be shown in its own bidi isolate, so "16 בספטמבר 20XX" never reads as
+ * "16 בספטמבר 24". `context` is the whole line or block the text belongs to (the text itself by default).
  */
-export function textIsolatedSpans(text: string, context = text): { text: string; isolate: boolean }[] {
-  if (!hasMixedDirection(context)) return [{ text, isolate: false }];
+export function textIsolatedRanges(text: string, context = text): [number, number][] {
+  if (!hasMixedDirection(context)) return [];
   const quoted = quotedRanges(text);
-  const ranges = [...quoted, ...arrowSideRanges(text, quoted)].sort((a, b) => a[0] - b[0]);
-  const spans: { text: string; isolate: boolean }[] = [];
-  let cursor = 0;
-  for (const [start, end] of ranges) {
-    if (start < cursor) continue;
-    if (start > cursor) spans.push({ text: text.slice(cursor, start), isolate: false });
-    spans.push({ text: text.slice(start, end), isolate: true });
-    cursor = end;
-  }
-  if (cursor < text.length || !spans.length) spans.push({ text: text.slice(cursor), isolate: false });
-  return spans;
+  const ranges: [number, number][] = [];
+  for (const range of [...quoted, ...arrowSideRanges(text, quoted)].sort((a, b) => a[0] - b[0]))
+    if (range[0] >= (ranges.at(-1)?.[1] ?? 0)) ranges.push(range);
+  return ranges;
 }

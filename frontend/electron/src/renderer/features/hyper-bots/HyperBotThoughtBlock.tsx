@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { textDirection } from '@/lib/HyperTextDirection';
-import { HyperDirectionalLines, HyperIsolatedText } from '@/lib/HyperDirectionalLines';
+import { HyperDirectionalLines, hyperIsolatedSegments } from '@/lib/HyperDirectionalLines';
 import { hyperAgentFormatDuration, type HyperAgentLiveThought } from '@/features/hyper-agent/useHyperAgentRun';
 
 export interface HyperBotThoughtBlockProps {
@@ -16,18 +16,10 @@ export interface HyperBotThoughtBlockProps {
 
 /** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome; quoted values keep their own order. */
 function renderThoughtInline(line: string) {
-  const parts = line.split(/(\*\*[^*\n]+\*\*)/g);
-  if (parts.length === 1) return <HyperIsolatedText text={line} />;
-  return parts.map((part, index) => {
-    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={index} className="hb-cot-thought__strong">
-          <HyperIsolatedText text={part.slice(2, -2)} context={line} />
-        </strong>
-      );
-    }
-    return part ? <Fragment key={index}><HyperIsolatedText text={part} context={line} /></Fragment> : null;
-  });
+  const segments = line.split(/(\*\*[^*\n]+\*\*)/g).filter(Boolean).map(part => part.length > 4 && part.startsWith('**') && part.endsWith('**')
+    ? { text: part.slice(2, -2), style: true }
+    : { text: part, style: false });
+  return hyperIsolatedSegments(segments, (text, bold) => bold ? <strong className="hb-cot-thought__strong">{text}</strong> : text);
 }
 
 /**

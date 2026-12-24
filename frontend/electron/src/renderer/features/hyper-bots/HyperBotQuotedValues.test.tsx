@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsMessage, type HyperBotsSnapshot } from '@shared/HyperBots';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { HyperTranscript } from '@/features/hyper-openbot/transcript';
-import { textIsolatedSpans } from '@/lib/HyperTextDirection';
+import { textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { HyperBotThoughtBlock } from './HyperBotThoughtBlock';
 import { HyperBotTranscript } from './HyperBotTranscript';
 
@@ -15,6 +15,7 @@ import { HyperBotTranscript } from './HyperBotTranscript';
 const bullet = '"12 במרץ 20XX" → "8 ביוני 2027" — 3 פעמים';
 const request = 'Replace “12 במרץ 20XX” with “8 ביוני 2027” and “דנה כהן” with “יואב לוי”, then save Report.docx.';
 
+const values = (text: string) => textIsolatedRanges(text).map(([start, end]) => text.slice(start, end));
 const isolates = (root: ParentNode) => [...root.querySelectorAll('bdi[data-hyper-isolate]')].map(node => [node.textContent, node.getAttribute('dir')]);
 const markdown = (content: string) => {
   const container = document.createElement('div');
@@ -24,16 +25,16 @@ const markdown = (content: string) => {
 
 describe('Hyper-Bot quoted values keep their order (N11)', () => {
   it('cuts out quoted values and arrow sides only where Hebrew meets numbers or English, leaving the text unchanged', () => {
-    const spans = textIsolatedSpans(bullet);
-    expect(spans.map(span => span.text).join('')).toBe(bullet);
-    expect(spans.filter(span => span.isolate).map(span => span.text)).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
-    // Unquoted values beside an arrow, after a list marker and before a dash.
-    expect(textIsolatedSpans('- 12 במרץ 20XX → 8 ביוני 2027 — פעם אחת').filter(span => span.isolate).map(span => span.text))
-      .toEqual(['12 במרץ 20XX', '8 ביוני 2027']);
-    // A gershayim inside an acronym is not a quote mark; a quote after a one-letter prefix is.
-    expect(textIsolatedSpans('הדו"ח עולה 40 ש"ח ב"קובץ 2"').filter(span => span.isolate).map(span => span.text)).toEqual(['"קובץ 2"']);
+    expect(values(bullet)).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
+    // Unquoted values beside an arrow, after a list marker and before a dash; a side ends at the line end.
+    expect(values('- 12 במרץ 20XX → 8 ביוני 2027 — פעם אחת')).toEqual(['12 במרץ 20XX', '8 ביוני 2027']);
+    expect(values('12 במרץ 20XX → 8 ביוני 2027\nNext steps')).toEqual(['12 במרץ 20XX', '8 ביוני 2027']);
+    // A gershayim inside an acronym is not a quote mark, with or without a suffix; a quote after a short prefix is.
+    expect(values('הדו"ח עולה 40 ש"ח ב"קובץ 2"')).toEqual(['"קובץ 2"']);
+    expect(values('דו"חות: "12 במרץ 20XX" → "8 ביוני 2027"')).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
+    expect(values('שמור ב"A 1" ובה"קובץ 2"')).toEqual(['"A 1"', '"קובץ 2"']);
     for (const plain of ['Replace "Draft 1" → "Final 2" in Report.docx.', 'החלף את "דנה כהן" ב"יואב לוי" → "שלום"'])
-      expect(textIsolatedSpans(plain)).toEqual([{ text: plain, isolate: false }]);
+      expect(values(plain)).toEqual([]);
   });
 
   it('isolates each quoted value of a Hebrew bot bullet in Markdown, keeping its characters', () => {
@@ -41,6 +42,19 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
     expect(isolates(reply)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
     expect(reply.querySelector('li')?.textContent).toBe(bullet);
     expect(reply.querySelectorAll('li')[1]?.querySelector('bdi')).toBeNull();
+  });
+
+  it('keeps a Hebrew bullet right to left when its values are isolated and it ends in English', () => {
+    const reply = markdown('- "12 במרץ 20XX" → "8 ביוני 2027" — 3 times');
+    expect(reply.querySelector('li')?.getAttribute('dir')).toBe('rtl');
+    expect(isolates(reply)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
+  });
+
+  it('keeps bold text inside the quotes within the isolate', () => {
+    const reply = markdown('- "**12 במרץ 20XX**" → "[8 ביוני 2027](https://example.com)" — 3 פעמים');
+    expect(isolates(reply)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
+    expect(reply.querySelector('bdi strong, bdi [data-streamdown="strong"]')?.textContent).toBe('12 במרץ 20XX');
+    expect(reply.querySelector('li')?.textContent).toBe('"12 במרץ 20XX" → "8 ביוני 2027" — 3 פעמים');
   });
 
   it('isolates values inside bold text and links but not inside code', () => {
@@ -58,15 +72,16 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
   });
 
   it('isolates the quoted values of a reasoning block, line by line', () => {
-    const thought = { id: 't', step: 1, text: `Replacements:\n- ${bullet}\n**"דנה כהן" → "Dana 2"**`, startedAt: 0, durationMs: 1000, streaming: false };
+    const thought = { id: 't', step: 1, text: `Replacements:\n- ${bullet}\n**"דנה כהן" → "Dana 2"**\n"**12 במרץ 20XX**" → "8 ביוני 2027"`, startedAt: 0, durationMs: 1000, streaming: false };
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(<HyperBotThoughtBlock thought={thought} />);
     const lines = [...container.querySelectorAll('[data-hyper-line]')];
     expect(lines.map(line => [line.textContent, line.getAttribute('dir')])).toEqual([
-      ['Replacements:', 'ltr'], [`- ${bullet}`, 'rtl'], ['"דנה כהן" → "Dana 2"', 'rtl'],
+      ['Replacements:', 'ltr'], [`- ${bullet}`, 'rtl'], ['"דנה כהן" → "Dana 2"', 'rtl'], ['"12 במרץ 20XX" → "8 ביוני 2027"', 'rtl'],
     ]);
-    expect(isolates(container)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl'], ['"דנה כהן"', 'rtl'], ['"Dana 2"', 'ltr']]);
-    expect(container.querySelector('strong')?.textContent).toBe('"דנה כהן" → "Dana 2"');
+    expect(isolates(container)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl'], ['"דנה כהן"', 'rtl'], ['"Dana 2"', 'ltr'], ['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
+    expect([...lines[2]!.querySelectorAll('strong')].map(node => node.textContent).join('')).toBe('"דנה כהן" → "Dana 2"');
+    expect(lines[3]!.querySelector('bdi strong')?.textContent).toBe('12 במרץ 20XX');
   });
 
   it('isolates the quoted values of an OpenBot owner message', () => {

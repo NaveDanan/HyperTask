@@ -1,16 +1,44 @@
 import { Fragment, type ReactNode } from 'react';
-import { textDirection, textIsolatedSpans, textLineDirections } from './HyperTextDirection';
+import { textDirection, textIsolatedRanges, textLineDirections } from './HyperTextDirection';
 
 /**
- * Text with each quoted value, code span and side of an arrow in its own bidi isolate (textIsolatedSpans) when it mixes
- * Hebrew or Arabic with numbers or English, so a value keeps the order it was written in. The isolates add no
- * characters: selecting the text copies it unchanged. `context` is the line or block the text sits in; `render` draws
- * one piece's content (mention chips, for example).
+ * Text in styled segments (bold, for example) with each quoted value, code span and side of an arrow in its own bidi
+ * isolate (textIsolatedRanges) when it mixes Hebrew or Arabic with numbers or English, so a value keeps the order it was
+ * written in, also when styling starts or ends inside the quotes. The isolates add no characters: selecting the text
+ * copies it unchanged. `draw` shows one piece of a segment.
  */
-export function HyperIsolatedText({ text, context, render }: { text: string; context?: string; render?: (text: string) => ReactNode }) {
-  return <>{textIsolatedSpans(text, context).map((span, index) => span.isolate
-    ? <bdi key={index} data-hyper-isolate="" dir={textDirection(span.text) ?? 'auto'}>{render ? render(span.text) : span.text}</bdi>
-    : <Fragment key={index}>{render ? render(span.text) : span.text}</Fragment>)}</>;
+export function hyperIsolatedSegments<Style>(segments: { text: string; style: Style }[], draw: (text: string, style: Style) => ReactNode): ReactNode[] {
+  const text = segments.map(segment => segment.text).join('');
+  const ranges = textIsolatedRanges(text);
+  const pieces: { text: string; style: Style; start: number; end: number }[] = [];
+  let offset = 0;
+  for (const segment of segments) {
+    const start = offset, end = offset + segment.text.length;
+    const cuts = [start, ...ranges.flat().filter(at => at > start && at < end), end];
+    for (let cut = 0; cut + 1 < cuts.length; cut += 1)
+      if (cuts[cut + 1]! > cuts[cut]!) pieces.push({ text: text.slice(cuts[cut], cuts[cut + 1]), style: segment.style, start: cuts[cut]!, end: cuts[cut + 1]! });
+    offset = end;
+  }
+  const out: ReactNode[] = [];
+  let next = 0;
+  for (let index = 0; index < pieces.length;) {
+    while (next < ranges.length && ranges[next]![1] <= pieces[index]!.start) next += 1;
+    const range = ranges[next];
+    if (range && pieces[index]!.start >= range[0]) {
+      const group: ReactNode[] = [];
+      for (; index < pieces.length && pieces[index]!.end <= range[1]; index += 1) group.push(<Fragment key={index}>{draw(pieces[index]!.text, pieces[index]!.style)}</Fragment>);
+      out.push(<bdi key={'i' + range[0]} data-hyper-isolate="" dir={textDirection(text.slice(range[0], range[1])) ?? 'auto'}>{group}</bdi>);
+    } else {
+      out.push(<Fragment key={index}>{draw(pieces[index]!.text, pieces[index]!.style)}</Fragment>);
+      index += 1;
+    }
+  }
+  return out;
+}
+
+/** One line of plain text with its quoted values isolated (hyperIsolatedSegments); `render` draws one piece (mention chips, for example). */
+export function HyperIsolatedText({ text, render }: { text: string; render?: (text: string) => ReactNode }) {
+  return <>{hyperIsolatedSegments([{ text, style: null }], piece => render ? render(piece) : piece)}</>;
 }
 
 /**

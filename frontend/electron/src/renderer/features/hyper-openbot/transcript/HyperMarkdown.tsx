@@ -2,7 +2,7 @@
 import { defaultRehypePlugins, defaultTranslations, detectTextDirection, Streamdown, type AllowElement, type StreamdownTranslations } from 'streamdown';
 import { code } from '@streamdown/code';
 import { cn } from '@/lib/utils';
-import { hasMixedDirection, textDirection, textIsolatedSpans } from '@/lib/HyperTextDirection';
+import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
 import { HyperCitation } from './citations';
 import { useTr } from '@/i18n';
@@ -26,18 +26,58 @@ function prose(node: MarkdownNode): string {
 /** Inline content of a block: its own blocks (paragraphs of a list item, nested lists, code) get their own visit. */
 const inlineTags = new Set(['a', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'span', 'small']);
 
-/** Puts each quoted value and each side of an arrow in its own bdi (textIsolatedSpans); the text is unchanged. */
-function isolateValues(node: MarkdownElement, context: string) {
-  node.children = node.children.flatMap((child): MarkdownElement['children'] => {
-    if (child.type === 'element') {
-      if (inlineTags.has(child.tagName)) isolateValues(child, context);
-      return [child];
-    }
-    if (child.type !== 'text') return [child];
-    return textIsolatedSpans(child.value, context).map(span => span.isolate
-      ? { type: 'element', tagName: 'bdi', properties: { dir: textDirection(span.text) ?? 'auto', dataHyperIsolate: '' }, children: [{ type: 'text', value: span.text }] }
-      : { type: 'text', value: span.text });
+type MarkdownInline = MarkdownElement['children'][number];
+
+/**
+ * Puts each quoted value and each side of an arrow in its own bdi (textIsolatedRanges), with any formatting inside the
+ * quotes ("**12 במרץ 20XX**") kept inside the bdi; the text is unchanged. A value that starts or ends inside formatting
+ * is isolated within that formatting instead.
+ */
+function isolateValues(node: MarkdownElement, context: string): boolean {
+  const children: MarkdownInline[] = [];
+  let run: MarkdownInline[] = [];
+  const flush = () => { children.push(...isolateRun(run, context)); run = []; };
+  for (const child of node.children) {
+    if (child.type === 'text' || (child.type === 'element' && inlineTags.has(child.tagName))) run.push(child);
+    else { flush(); children.push(child); }
+  }
+  flush();
+  node.children = children;
+  return hasIsolate(node);
+}
+
+const hasIsolate = (node: MarkdownElement): boolean =>
+  node.children.some(child => child.type === 'element' && ((child.tagName === 'bdi' && 'dataHyperIsolate' in child.properties) || hasIsolate(child)));
+
+function isolateRun(run: MarkdownInline[], context: string): MarkdownInline[] {
+  const texts = run.map(prose), full = texts.join('');
+  const starts = texts.map((_, index) => texts.slice(0, index).join('').length);
+  const cuttable = (at: number) => run.every((child, index) => child.type === 'text' || at <= starts[index]! || at >= starts[index]! + texts[index]!.length);
+  const ranges = textIsolatedRanges(full, context).filter(([start, end]) => cuttable(start) && cuttable(end));
+  const pieces: { node: MarkdownInline; start: number; end: number }[] = [];
+  run.forEach((child, index) => {
+    const start = starts[index]!, end = start + texts[index]!.length;
+    if (child.type !== 'text') { pieces.push({ node: child, start, end }); return; }
+    const cuts = [start, ...ranges.flat().filter(at => at > start && at < end), end];
+    for (let cut = 0; cut + 1 < cuts.length; cut += 1)
+      if (cuts[cut + 1]! > cuts[cut]!) pieces.push({ node: { type: 'text', value: full.slice(cuts[cut], cuts[cut + 1]) }, start: cuts[cut]!, end: cuts[cut + 1]! });
   });
+  const out: MarkdownInline[] = [];
+  let next = 0;
+  for (let index = 0; index < pieces.length;) {
+    while (next < ranges.length && ranges[next]![1] <= pieces[index]!.start) next += 1;
+    const range = ranges[next];
+    if (range && pieces[index]!.start >= range[0] && pieces[index]!.end <= range[1]) {
+      const group: MarkdownInline[] = [];
+      while (index < pieces.length && pieces[index]!.end <= range[1]) group.push(pieces[index++]!.node);
+      out.push({ type: 'element', tagName: 'bdi', properties: { dir: textDirection(full.slice(range[0], range[1])) ?? 'auto', dataHyperIsolate: '' }, children: group });
+    } else {
+      const piece = pieces[index++]!;
+      if (piece.node.type === 'element') isolateValues(piece.node, context);
+      out.push(piece.node);
+    }
+  }
+  return out;
 }
 
 function directionalMarkdown() {
@@ -68,7 +108,8 @@ function directionalMarkdown() {
         node.properties.dir = isRtlProse && firstStrong === 'ltr' ? 'rtl' : 'auto';
       }
       // Hebrew with numbers or English reorders a quoted value ("16 בספטמבר 20XX" read as "16 בספטמבר 24").
-      if (proseTags.has(node.tagName) && hasMixedDirection(text)) isolateValues(node, text);
+      // dir="auto" skips text inside bdi, so a block that gains one keeps the direction it had before.
+      if (proseTags.has(node.tagName) && hasMixedDirection(text) && isolateValues(node, text) && node.properties.dir === 'auto') node.properties.dir = firstStrong;
     }
     node.children = node.children.map(child => child.type === 'element' ? visit(child) : child);
     // Streamdown renders table controls outside the table node.
