@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, type HyperOfficeBlock } from './HyperOfficeRewrite';
+import { hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, HyperOfficeModelError, type HyperOfficeBlock } from './HyperOfficeRewrite';
 const blocks: HyperOfficeBlock[] = [
   {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
   {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
@@ -253,4 +253,61 @@ it('bounds concurrent independent draft batches and joins them before applying t
    context:{request:'Rewrite: '+JSON.stringify({'word/document.xml':sourceBlocks.map(b=>b.text)}),model:'old-model',complete}});
   expect(maximum).toBe(3);expect(applied).toBe(1);expect(complete).toHaveBeenCalledTimes(6);
  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+// Replays the slow free model failures in docs/HYPER_BOT_FAILURES.md: a model call that fails is not a writing correction.
+describe('a model call that fails during a managed rewrite',()=>{
+ const unreachable='The model endpoint did not finish its answer within 300 seconds.';
+ const replies=[
+  JSON.stringify({targets:['b1','b2'],literals:[{id:'b1',quote:'q0'}]}),
+  JSON.stringify({targets:['b1','b2'],literals:[{id:'b1',quote:'q0'}]}),
+  JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}),
+  JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}),
+ ];
+ const run=async(sourceBlocks:HyperOfficeBlock[],request:string,complete:(system:string,user:string,signal:AbortSignal)=>Promise<string>)=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-model-'));
+  const applied:string[]=[];
+  try {
+   const bridge=new HyperArtifactBridge();
+   vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+    let data:Record<string,unknown>={ok:true};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:sourceBlocks};
+    if(args[1]==='apply-blocks')applied.push(args[1]);
+    if(args[1]==='check-layout')data={ok:true,issues:[]};
+    return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+   });
+   const error=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+    context:{request,model:'test',complete}}).then(()=>null,e=>e);
+   return {error,applied};
+  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+ };
+ it.each([['plan',1],['plan audit',2],['draft',3],['draft review',4]] as const)('stops at the first failure in the %s call and reports it as it was',async(_stage,failing)=>{
+  const complete=vi.fn();
+  replies.slice(0,failing-1).forEach(reply=>complete.mockResolvedValueOnce(reply));
+  complete.mockRejectedValueOnce(new Error(unreachable));
+  replies.slice(failing).forEach(reply=>complete.mockResolvedValueOnce(reply));
+  const {error,applied}=await run([{...blocks[0],id:'b1'},{...blocks[1],id:'b2'}],'Set the document title to "Acceptance review". Rewrite the following paragraph to discuss inspection.',complete);
+  expect(error).toBeInstanceOf(HyperOfficeModelError);
+  expect(error.message).toBe(unreachable);
+  expect(complete).toHaveBeenCalledTimes(failing);
+  expect(applied).toEqual([]);
+ });
+ it('stops at the first failure while choosing Hebrew source terms',async()=>{
+  const source='לפני סקירת התהליך יש לבצע בדיקת עובי בכל פרוסות הבדיקה ולבחון את שלמות המסכה לצורך תיעוד האיכות.';
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockRejectedValueOnce(new Error(unreachable));
+  const {error}=await run([{id:'b1',part:'word/document.xml',index:0,text:source,characters:source.length,body:true}],'Rewrite: '+JSON.stringify({'word/document.xml':[source]}),complete);
+  expect(error).toBeInstanceOf(HyperOfficeModelError);
+  expect(complete).toHaveBeenCalledOnce();
+ });
+ it('still stops at once when the owner stops the run',async()=>{
+  const stop=new AbortController();
+  const complete=vi.fn().mockImplementation(async()=>{stop.abort();throw new Error('The operation was aborted');});
+  const bridge=new HyperArtifactBridge();
+  vi.spyOn(bridge,'runArtifactCli').mockResolvedValue({ok:true as const,data:{ok:true,source_sha256:'source',render_backends:['test'],blocks:[{...blocks[1],id:'b2'}]},stdout:'',stderr:'',exitCode:0});
+  const error=await hyperRewriteOffice({bridge,source:'original.docx',output:'unused.docx',directory:os.tmpdir(),format:'docx',signal:stop.signal,
+   context:{request:'Rewrite the paragraph.',model:'test',complete}}).then(()=>null,e=>e);
+  expect(error).not.toBeInstanceOf(HyperOfficeModelError);
+  expect(stop.signal.aborted).toBe(true);
+  expect(complete).toHaveBeenCalledOnce();
+ });
 });
