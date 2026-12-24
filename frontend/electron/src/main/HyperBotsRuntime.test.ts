@@ -3195,6 +3195,23 @@ describe('a failed or stopped run still answers and hands over its files', () =>
   } finally { await runtime.stop(); }
  }, 15000);
 
+ test("the owner's step limit posts the limit message with the saved file", async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write');
+  create.run=async(args)=>{create.runs++;return savedFile((args as {name:string}).name);};
+  const engine=fakeEngine((_input,n)=>tools(call('c'+n,'bot_create_file',{name:`made-up-${n}.docx`})));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings({...letterBot(['bot_create_file']),stepLimit:2});
+   await runtime.post({roomId:'dm-scout',text:'Write made-up letters.',clientMessageId:randomUUID()});await runtime.idle();
+   const run=store.listRuns()[0]!;
+   expect(run).toMatchObject({status:'failed',error:'Reached the step limit (2). You can raise it in Hyper-Bot settings.'});
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runEnd:{cause:'limit'},text:expect.stringMatching(/^This run stopped because it reached its limit\. These files were saved/)});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['made-up-1.docx','made-up-2.docx']);
+  } finally { await runtime.stop(); }
+ });
+
  test('a run ended by repeated failed steps says so plainly and never asks to continue', async () => {
   const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write');
   create.run=async(args)=>{create.runs++;throw new HyperBotsToolError('refused','Could not write '+(args as {name:string}).name+'.');};
