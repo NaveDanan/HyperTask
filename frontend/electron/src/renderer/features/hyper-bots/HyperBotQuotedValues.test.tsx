@@ -35,6 +35,8 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
     expect(values('שמור ב"A 1" ובה"קובץ 2"')).toEqual(['"A 1"', '"קובץ 2"']);
     expect(values('לו"זים: "12 במרץ 20XX" → "8 ביוני 2027"')).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
     expect(values('ב"א 1" או "לו"ז 2"')).toEqual(['"א 1"', '"לו"ז 2"']);
+    // A value range never cuts a person mention apart.
+    expect(values('מנהל 1 → @[Dana Levi](mailto:dana@example.com)')).toEqual(['מנהל 1']);
     for (const plain of ['Replace "Draft 1" → "Final 2" in Report.docx.', 'החלף את "דנה כהן" ב"יואב לוי" → "שלום"'])
       expect(values(plain)).toEqual([]);
   });
@@ -115,7 +117,7 @@ describe('Hyper-Bot owner message with quoted values (N11)', () => {
   it('isolates each quoted value in the owner bubble and the bot reply, with mentions still drawn', () => {
     const at = '2026-12-06T10:00:00.000Z';
     const message = (n: number, patch: Partial<HyperBotsMessage>): HyperBotsMessage => ({ id: `00000000-0000-4000-8000-00000000000${n}`, roomId: 'ops', clientMessageId: `00000000-0000-4000-8000-00000000010${n}`, author: { kind: 'user' }, text: '', model: null, runId: null, hop: 0, createdAt: at, ...patch });
-    const owner = `${request} @[Dana Levi](mailto:dana@example.com)`;
+    const owner = `${request} @[Dana Levi](mailto:dana@example.com)\nמנהל 1 → @[Noa Bar](mailto:noa@example.com)`;
     const snapshot: HyperBotsSnapshot = {
       settings: HYPER_BOTS_DEFAULT_SETTINGS, roomId: 'ops', runs: [], approvals: [],
       messages: [message(1, { text: owner }), message(2, { author: { kind: 'bot', botId: 'scout' }, text: `- ${bullet}` })],
@@ -128,8 +130,8 @@ describe('Hyper-Bot owner message with quoted values (N11)', () => {
     act(() => root.render(<HyperBotTranscript snapshot={snapshot} name="Scout" members={[]} deciding={[]} onDecide={() => {}} />));
     mounted = { root, container };
     const [ownerBubble, botBubble] = [...container.querySelectorAll('.bubble')];
-    expect(isolates(ownerBubble!)).toEqual([['“12 במרץ 20XX”', 'rtl'], ['“8 ביוני 2027”', 'rtl'], ['“דנה כהן”', 'rtl'], ['“יואב לוי”', 'rtl']]);
-    expect(ownerBubble!.querySelector('.hb-mention-chip')?.textContent).toBe('@Dana Levi');
+    expect(isolates(ownerBubble!)).toEqual([['“12 במרץ 20XX”', 'rtl'], ['“8 ביוני 2027”', 'rtl'], ['“דנה כהן”', 'rtl'], ['“יואב לוי”', 'rtl'], ['מנהל 1', 'rtl']]);
+    expect([...ownerBubble!.querySelectorAll('.hb-mention-chip')].map(chip => chip.textContent)).toEqual(['@Dana Levi', '@Noa Bar']);
     expect(isolates(botBubble!)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
     expect(botBubble!.querySelector('li')?.textContent).toBe(bullet);
   });

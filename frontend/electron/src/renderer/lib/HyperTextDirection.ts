@@ -1,4 +1,5 @@
 // Adapted from t3code (packages/shared/src/textDirection.ts), Copyright (c) 2026 T3 Tools Inc., MIT License. See features/hyper-bots/prompt/LICENSE.t3code.
+import { hyperParseMentions } from '@shared/HyperPeopleMentions';
 export type TextDirection = "ltr" | "rtl";
 
 // Hebrew through Arabic Extended-A, their presentation forms, and the
@@ -134,13 +135,16 @@ function arrowSideRanges(text: string, quoted: [number, number][]): [number, num
  * Where a value has to keep its own reading order, as [start, end) ranges in order and without overlap: in text that
  * mixes right-to-left letters with numbers or left-to-right letters, each quoted value (quote marks included), each
  * `code` span and each side of an arrow, to be shown in its own bidi isolate, so "16 בספטמבר 20XX" never reads as
- * "16 בספטמבר 24". `context` is the whole line or block the text belongs to (the text itself by default).
+ * "16 בספטמבר 24". `context` is the whole line or block the text belongs to (the text itself by default). A range never
+ * cuts through a person mention (@[name](mailto:…)), so the mention still shows as a chip.
  */
 export function textIsolatedRanges(text: string, context = text): [number, number][] {
   if (!hasMixedDirection(context)) return [];
   const quoted = quotedRanges(text);
+  const mentions = text.includes('@[') ? hyperParseMentions(text).filter(part => part.kind === 'mention') : [];
+  const inMention = (at: number) => mentions.some(({ start, end }) => at > start && at < end);
   const ranges: [number, number][] = [];
   for (const range of [...quoted, ...arrowSideRanges(text, quoted)].sort((a, b) => a[0] - b[0]))
-    if (range[0] >= (ranges.at(-1)?.[1] ?? 0)) ranges.push(range);
+    if (range[0] >= (ranges.at(-1)?.[1] ?? 0) && !inMention(range[0]) && !inMention(range[1])) ranges.push(range);
   return ranges;
 }
