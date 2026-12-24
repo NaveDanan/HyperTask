@@ -11,7 +11,7 @@ import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry 
 import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
 import { HYPER_OFFICE_MODEL_FAILED, HyperOfficeModelError, hyperOfficeManagedArguments } from './HyperOfficeRewrite';
-import { type HyperOwnerRequest, hyperOwnerRequest, hyperOwnerRequestSavedWord } from './HyperOwnerRequest';
+import { type HyperOwnerRequest, hyperOwnerRequest, hyperOwnerRequestSavedFile } from './HyperOwnerRequest';
 import { hyperOutlookPersonArguments } from './HyperVoiceCommandParser';
 import { HyperCloudText } from '@shared/HyperCloud';
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
@@ -1873,22 +1873,22 @@ export class HyperBotsRuntime {
 
   /**
    * What the owner typed for this run's task (see HyperOwnerRequest): their messages since the last run that saved a
-   * Word file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
+   * file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
    */
   private ownerTask(run: HyperBotsRun): HyperOwnerRequest | undefined {
     const trigger = this.store.getMessage(run.triggerMessageId);
     const current = trigger && this.ownerRequest(trigger);
     if (!current) return;
-    const savedWord = new Set<string>();
+    const savedFile = new Set<string>();
     for (const approval of this.store.listApprovals({ roomId: run.roomId, status: ['done'] })) {
-      if (!hyperOwnerRequestSavedWord(approval)) continue;
+      if (!hyperOwnerRequestSavedFile(approval)) continue;
       const from = this.store.getRun(approval.runId);
       const owner = from && this.store.getMessage(from.triggerMessageId);
       const start = owner && this.ownerRequest(owner);
-      if (start) savedWord.add(start.id);
+      if (start) savedFile.add(start.id);
     }
     return hyperOwnerRequest({ current, before: this.store.listMessages(run.roomId, { limit: 200, beforeSeqOf: current.id }),
-      savedWord, shared: isCloudRoom(run.roomId), skip: hermesMessage });
+      savedFile, shared: isCloudRoom(run.roomId), skip: hermesMessage });
   }
 
   /** The owner message a hand-off chain started from. A hand-off carries the owner's request; it never stands in for it. */

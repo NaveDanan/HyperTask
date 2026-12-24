@@ -110,6 +110,16 @@ describe('authoritative Office rewrite selections',()=>{
     expect(result.prefix).toBe('Use this list:\n```json\n\n\nKeep "Shared title" as it is. Go ahead.');
     expect(result.quotes).toEqual([{id:'q0',text:'Shared title'}]);
   });
+  it('uses the newest target list when a later message corrects an earlier one, and keeps neither list as prose',()=>{
+    const wrong=JSON.stringify({'word/document.xml':['Missing passage']}), right=JSON.stringify({'word/document.xml':{'paragraph':'review'}});
+    const result=hyperOfficeRewriteSelection(`Use ${wrong}\n\nSorry, use ${right}\n\nGo ahead.`,blocks);
+    expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
+    expect(result.prefix).toBe('Use \n\nSorry, use \n\nGo ahead.');
+  });
+  it('keeps a later message\'s code fence when the target list had none',()=>{
+    const result=hyperOfficeRewriteSelection('Use '+JSON.stringify({'word/document.xml':['Shared title']})+'\n```\nnote\n```',blocks);
+    expect(result.prefix).toBe('Use \n```\nnote\n```');
+  });
   it('indexes exact quoted titles for literal references',()=>{
     const result=hyperOfficeRewriteSelection('Set title to "Rafael CPD holder acceptance review". Rewrite: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);
     expect(result.quotes).toEqual([{id:'q0',text:'Rafael CPD holder acceptance review'}]);
