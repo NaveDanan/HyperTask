@@ -1,5 +1,6 @@
 import { fromBinary } from '@bufbuild/protobuf';
 import { hyperIsGeneralCalendar, hyperTaskViewExtra, hyperTaskViewKind } from '@shared/HyperTaskView';
+import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
@@ -8,6 +9,14 @@ import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/se
 import { RepeatedViewPBSchema, ViewIdPBSchema, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { HyperBotsGanttTasks } from '../HyperBotsGanttTasks';
 import type { HyperBotsProjectCore } from '../HyperBotsProjectCore';
+
+/** A task's title as stored, with any coworker mention markup in it (searches show names instead). */
+export async function hyperAppDataTitle(core: Pick<HyperBotsProjectCore, 'read'>, viewId: string, rowId: string) {
+  const { items } = await core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, { viewId });
+  const primary = items.find(field => field.isPrimary && field.fieldType === FieldType.RichText);
+  if (!primary) return '';
+  return new TextDecoder().decode((await core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId, rowId, fieldId: primary.id })).data);
+}
 
 export const hyperAppStatusKey = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, '');
 

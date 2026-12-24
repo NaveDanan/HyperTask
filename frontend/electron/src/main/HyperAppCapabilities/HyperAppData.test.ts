@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { format } from 'date-fns';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperAppCallReply, HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { hyperAppData } from '@shared/HyperAppCapabilities/HyperAppDataContract';
@@ -48,6 +49,7 @@ function fakeBackend() {
     setWorkspace: (value: string) => { workspace = value; },
     workspace: vi.fn(async () => workspace),
     due: vi.fn(async (_viewId: string, rowIds: string[]) => new Map(rowIds.map(rowId => [rowId, '2027-01-05']))),
+    title: vi.fn(async (_viewId: string, _rowId: string) => existing.title),
     contacts: vi.fn(async (_workspaceId: string) => [contact, { ...contact, id: 'c2', displayName: 'Avi Cohen', email: 'avi@work.example', personalEmail: 'boss@home.example', tags: ['boss'], company: 'Other', department: 'Sales', jobTitle: 'Lead' }]),
     destination: vi.fn(async (_viewId: string | undefined, kind: 'tasks' | 'calendar'): Promise<HyperAppDataDestination> => kind === 'calendar' ? { options: [], filtered: false } : board()),
     projectViews: vi.fn(async () => [
@@ -231,7 +233,7 @@ describe('data.write', () => {
     expect(await reply).toEqual({ ok: true, blobs: [], value: { applied: [{ index: 0, id: 'general:new1' }, { index: 1, id: 'board1:r1' }], failed: [] } });
     expect(t.backend.tasks.create).toHaveBeenCalledWith({ title: 'Call the supplier', description: 'Ask about:\n- price\n- delivery', status: 'Doing' }, expect.anything(), 'fp-general');
     expect(t.backend.tasks.update).toHaveBeenCalledWith({ viewId: 'board1', rowId: 'r1', title: 'New title', description: '' }, expect.anything(), 'fp-board1:r1');
-    expect(t.events).toContainEqual(expect.objectContaining({ type: 'event', event: 'data.changed', data: { kinds: ['tasks'] } }));
+    expect(t.events).toContainEqual(expect.objectContaining({ type: 'event', event: 'data.changed', data: { kinds: ['tasks', 'events'] } }));
     // The next write asks again.
     const again = t.call('data.write', { changes: [task] });
     await t.answer('deny', 2);
@@ -397,7 +399,47 @@ describe('data.write', () => {
     const need = await (main.handlers['data.write'].permission as Function)({ changes: [{ type: 'task.create', title: 'Slow' }] }, call);
     backend.tasks.create.mockImplementationOnce(async () => { controller.abort(new Error('timeout')); throw new Error('aborted'); });
     await expect(main.handlers['data.write'].run({ changes: [] }, call, need.prepared)).rejects.toThrow('timeout');
-    expect(emit).toHaveBeenCalledWith('data.changed', { kinds: ['tasks'] });
+    expect(emit).toHaveBeenCalledWith('data.changed', { kinds: ['tasks', 'events'] });
+  });
+
+  it('notices a coworker mention added to a title, which a search reads the same, and shows the whole stored title', async () => {
+    const t = setup();
+    existing = { ...existing, title: 'Call Dana' };
+    const reply = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', title: 'Call the supplier' }] });
+    await vi.waitFor(() => expect(t.asks()).toHaveLength(1));
+    existing = { ...existing, title: 'Call @[Dana](mailto:dana@example.com)' };
+    t.backend.title.mockResolvedValue('Call @[Dana](mailto:dana@example.com)');
+    await t.answer('allow', 1);
+    expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'changed' }] } });
+    // The card names the tagged coworker, and is not cut short.
+    const long = 'A'.repeat(299) + ' @[Dana](mailto:dana@example.com)';
+    t.backend.title.mockResolvedValue(long);
+    const again = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', description: 'x' }] });
+    expect((await t.answer('allow', 2)).rows[0]).toEqual({ label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'A'.repeat(299) + ' @Dana' });
+    await again;
+  });
+
+  it('counts an event made in a new General calendar even if that calendar cannot be bound afterwards', async () => {
+    const t = setup();
+    t.backend.destination.mockImplementation(async (_viewId, kind) => kind === 'calendar' ? { options: [], filtered: false, missing: true } : board());
+    t.backend.tasks.createEvent.mockImplementation(async (input: { viewId?: string }) => ({ viewId: input.viewId ?? 'made-cal', event: { rowId: 'ev' } }));
+    t.backend.tasks.bindEvent.mockImplementation(async (input: { viewId?: string }) => {
+      if (input.viewId === 'made-cal') throw new HyperBotsToolError('transport', 'lost');
+      return { destination: 'General / Hyper-Event', fingerprint: 'fp-general-calendar' };
+    });
+    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'One', start: '2027-01-04T09:00:00Z' }, { type: 'event.create', title: 'Two', start: '2027-01-05T09:00:00Z' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 0, id: 'made-cal:ev' }], failed: [{ index: 1, error: 'changed' }] } });
+    expect(t.backend.tasks.createEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes a timed event that ends as it starts an hour long, as calendars show it', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'Call', start: '2027-01-04T09:00:00Z', end: '2027-01-04T09:00:00Z' }] });
+    const rows = (await t.answer('allow')).rows;
+    expect(rows).toContainEqual({ label: { key: 'hyperApps.cap.data.field.end' }, value: format(new Date('2027-01-04T10:00:00Z'), 'yyyy-MM-dd HH:mm') });
+    await reply;
+    expect(t.backend.tasks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ end: '2027-01-04T10:00:00.000Z' }), expect.anything(), expect.anything());
   });
 
   it('refreshes the lists after a write that may have been made', async () => {
@@ -406,7 +448,7 @@ describe('data.write', () => {
     const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'Maybe' }] });
     await t.answer('allow');
     expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'unconfirmed' }] } });
-    expect(t.events).toContainEqual(expect.objectContaining({ event: 'data.changed', data: { kinds: ['tasks'] } }));
+    expect(t.events).toContainEqual(expect.objectContaining({ event: 'data.changed', data: { kinds: ['tasks', 'events'] } }));
   });
 
   it('keeps the last day of an all-day event across a daylight saving change, and shows seconds when a time has them', async () => {
@@ -506,6 +548,12 @@ describe('contract', () => {
       expect(hyperAppData.methods['data.write'].args.safeParse({ changes: [{ type: 'task.create', title }] }).success).toBe(false);
     }
     expect(hyperAppData.methods['data.write'].args.safeParse({ changes: [{ type: 'task.create', title: 'Email dana@example.com [today]' }] }).success).toBe(true);
+  });
+
+  it('refuses a description HyperTask cannot hold: more than 10,000 bytes, though under 4,000 characters', () => {
+    const write = (description: string) => hyperAppData.methods['data.write'].args.safeParse({ changes: [{ type: 'task.create', title: 'T', description }] }).success;
+    expect(write('中'.repeat(3500))).toBe(false);
+    expect(write('中'.repeat(3333))).toBe(true);
   });
 });
 

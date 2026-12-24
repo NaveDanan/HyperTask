@@ -17,7 +17,11 @@ const HIDDEN = /[\p{Cc}\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]/u;
 const HIDDEN_KEEP_LINES = /[\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]|(?![\t\n\r])\p{Cc}/u;
 const MENTION = /@\[/;
 const line = (max: number) => z.string().trim().min(1).max(max).refine(value => !HIDDEN.test(value) && !MENTION.test(value), 'plainText');
-const block = (max: number) => z.string().max(max).refine(value => !HIDDEN_KEEP_LINES.test(value) && !MENTION.test(value), 'plainText');
+/** HyperTask's text cells hold at most 10,000 bytes (UTF-8): 4,000 characters of some scripts are more. */
+export const HYPER_APP_DATA_TEXT_BYTES = 10_000;
+export const hyperAppUtf8Bytes = (value: string) => new TextEncoder().encode(value).length;
+const block = (max: number) => z.string().max(max).refine(value => !HIDDEN_KEEP_LINES.test(value) && !MENTION.test(value), 'plainText')
+  .refine(value => hyperAppUtf8Bytes(value) <= HYPER_APP_DATA_TEXT_BYTES, 'tooLong');
 const id = z.string().min(1).max(300).regex(/^[\w-]+(?::[\w-]+)?$/);
 const when = z.iso.datetime({ offset: true });
 

@@ -41,6 +41,12 @@ function failure(error: unknown, fallback: 'readFailed' | 'writeFailed') {
 // and no coworker mention markup.
 const HIDDEN = /[\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]|(?![\t\n\r])\p{Cc}/gu;
 const plain = (value: unknown, max: number) => String(value ?? '').replace(HIDDEN, '').replace(/@\[/g, '@ [').slice(0, max);
+/** A description as HyperTask can hold it: at most 4,000 characters and 10,000 bytes, cut between characters. */
+const block = (value: unknown) => {
+  let text = plain(value, 4000);
+  while (new TextEncoder().encode(text).length > 10_000) text = Array.from(text).slice(0, -Math.max(1, Math.ceil((new TextEncoder().encode(text).length - 10_000) / 4))).join('');
+  return text;
+};
 const oneLine = (value: unknown, max: number) => plain(value, max * 2).replace(/\s+/g, ' ').trim().slice(0, max);
 const optional = (value: unknown, max: number) => value === undefined || value === null ? undefined : oneLine(value, max) || undefined;
 const idOf = (value: unknown) => typeof value === 'string' && /^[\w-]+(?::[\w-]+)?$/.test(value) && value.length <= 300 ? value : undefined;
@@ -167,7 +173,7 @@ const list = (value: unknown) => Array.isArray(value) ? value : value && typeof 
 export async function addTasks(tasks: unknown): Promise<number> {
   const items = list(tasks) as Record<string, unknown>[];
   const changes = items.map(task => compact({
-    type: 'task.create', title: oneLine(task?.title, 300), description: task?.description === undefined ? undefined : plain(task.description, 4000),
+    type: 'task.create', title: oneLine(task?.title, 300), description: task?.description === undefined ? undefined : block(task.description),
     status: optional(task?.status, 100), projectId: idOf(task?.projectId),
   })).filter(change => change.title);
   if (!changes.length) return 0;
@@ -177,7 +183,7 @@ export async function updateTask(id: unknown, patch: unknown): Promise<boolean> 
   const value = (patch ?? {}) as Record<string, unknown>, task = idOf(id);
   const change = compact({
     type: 'task.update', id: task, title: value.title === undefined ? undefined : oneLine(value.title, 300) || undefined,
-    description: value.description === undefined ? undefined : plain(value.description, 4000), status: optional(value.status, 100),
+    description: value.description === undefined ? undefined : block(value.description), status: optional(value.status, 100),
   });
   if (!task || Object.keys(change).length < 3) return false;
   return await write([change], 0) === 1;
@@ -188,7 +194,7 @@ export async function addEvents(events: unknown): Promise<number> {
     const start = iso(event?.start), end = iso(event?.end);
     return compact({
       type: 'event.create', title: oneLine(event?.title, 300), start, end: end && start && Date.parse(end) >= Date.parse(start) ? end : undefined,
-      allDay: typeof event?.allDay === 'boolean' ? event.allDay : undefined, description: event?.description === undefined ? undefined : plain(event.description, 4000),
+      allDay: typeof event?.allDay === 'boolean' ? event.allDay : undefined, description: event?.description === undefined ? undefined : block(event.description),
       projectId: idOf(event?.projectId),
     });
   }).filter(change => change.title && change.start);

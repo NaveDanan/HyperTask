@@ -60,6 +60,15 @@ it('tells changes HyperTask did not confirm apart from ones that were not made',
   expect(toasts()).toEqual(['Some changes could not be made: 1.', 'HyperTask did not confirm 1 changes. They may have been made, so check HyperTask before trying again.']);
 });
 
+it('trims a description to what HyperTask holds, by bytes as well as characters', async () => {
+  invoke.mockResolvedValueOnce({ applied: [{ index: 0, id: 'v:1' }], failed: [] });
+  await addTasks([{ title: 'T', description: '中'.repeat(3999) + '😀' }]);
+  const sent = invoke.mock.calls.at(-1)![1].changes[0].description as string;
+  expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(10_000);
+  expect(sent.length).toBeGreaterThan(3300);
+  expect(sent).toBe('中'.repeat(sent.length));
+});
+
 it('treats a batch that ran out of time as possibly made', async () => {
   invoke.mockResolvedValueOnce({ applied: Array.from({ length: 25 }, (_, index) => ({ index, id: 'v:' + index })), failed: [] }).mockRejectedValueOnce(refusal('timeout'));
   expect(await addTasks(Array.from({ length: 30 }, () => ({ title: 'A' })))).toBe(25);
