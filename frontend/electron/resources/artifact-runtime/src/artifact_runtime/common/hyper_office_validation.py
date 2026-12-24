@@ -8,7 +8,13 @@ from zipfile import ZipFile
 
 from lxml import etree
 
-from artifact_runtime.common.hyper_office_direction import HyperWordStyles, _first, _props_from
+from artifact_runtime.common.hyper_office_direction import (
+    HyperSlideStyles,
+    HyperWordStyles,
+    _first,
+    _props_from,
+    hyper_direction_styles,
+)
 
 _TEXT = {
     "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t",
@@ -49,6 +55,7 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _DIRECTION_ELEMENTS = {_W + name for name in ("rtl", "cs", "lang", "noProof", "bidi")}
 _SHOWN = ("b", "bCs", "i", "iCs", "sz", "szCs")
 _MIRROR = {"l": "r", "r": "l"}
+_P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 
 
 def _c14n(node):
@@ -67,11 +74,9 @@ def _shown_formatting(root, styles: HyperWordStyles) -> None:
         )
         complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
         suffix = "Cs" if complex_script else ""
-        shown = [
-            (name, None)
-            for name in ("b", "i")
-            if _first(full, name + suffix, False)
-        ] + [("sz", {_W + "val": str(_first(full, "sz" + suffix, 20))})]
+        shown = [(name, None) for name in ("b", "i") if _first(full, name + suffix, False)] + [
+            ("sz", {_W + "val": str(_first(full, "sz" + suffix, 20))})
+        ]
         if properties is None:
             properties = etree.Element(_W + "rPr")
             run.insert(0, properties)
@@ -82,21 +87,45 @@ def _shown_formatting(root, styles: HyperWordStyles) -> None:
             etree.SubElement(properties, _W + name, attributes or {})
 
 
-def _drop_direction_markup(root, styles: HyperWordStyles | None = None):
-    _shown_formatting(root, styles or HyperWordStyles(None))
+def _inherited_alignment(paragraph, styles) -> str | None:
+    """A DrawingML paragraph's algn from its text body's list style, then layout and master."""
+    properties = paragraph.find(_A + "pPr")
+    level = properties.get("lvl") if properties is not None else None
+    level = int(level) if level and level.isdigit() else 0
+    body = paragraph.getparent()
+    local = None if body is None else body.find(f"{_A}lstStyle/{_A}lvl{level + 1}pPr")
+    if local is not None and local.get("algn"):
+        return local.get("algn")
+    if not isinstance(styles, HyperSlideStyles):
+        return None
+    shape = next(paragraph.iterancestors(_P + "sp"), None)
+    ph = None if shape is None else shape.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph")
+    placeholder = None if ph is None else (ph.get("type") or "body", ph.get("idx") or "")
+    return styles.alignment(placeholder, level)
+
+
+def _drop_direction_markup(root, styles=None):
+    _shown_formatting(
+        root, styles if isinstance(styles, HyperWordStyles) else HyperWordStyles(None)
+    )
     for node in list(root.iter(*_DIRECTION_ELEMENTS)):
         parent = node.getparent()
         if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
             parent.remove(node)
     for node in root.iter(_A + "rPr"):
         node.attrib.pop("lang", None)
-    # PowerPoint alignment is physical and mirrors with direction: compare it as start/end.
-    # An inherited alignment stays unset; explicit start alignment counts as unset.
-    for node in root.iter(_A + "pPr"):
-        alignment = node.attrib.pop("algn", None)
-        if node.attrib.pop("rtl", None) in ("1", "true"):
+    # PowerPoint alignment is physical and mirrors with direction: compare the alignment each
+    # paragraph shows (direct or inherited) as start/end.
+    for paragraph in root.iter(_A + "p"):
+        node = paragraph.find(_A + "pPr")
+        alignment = None if node is None else node.attrib.pop("algn", None)
+        alignment = alignment or _inherited_alignment(paragraph, styles) or "l"
+        if node is not None and node.attrib.pop("rtl", None) in ("1", "true"):
             alignment = _MIRROR.get(alignment, alignment)
-        if alignment not in (None, "l"):
+        if alignment != "l":
+            if node is None:
+                node = etree.Element(_A + "pPr")
+                paragraph.insert(0, node)
             node.set("algn", alignment)
     for node in list(root.iter(_W + "rPr", _W + "pPr", _A + "rPr", _A + "pPr")):
         if len(node) == 0 and not node.attrib and node.getparent() is not None:
@@ -128,13 +157,19 @@ def _drop_direction_markup(root, styles: HyperWordStyles | None = None):
                 text.getparent().remove(text)
 
 
-def _structure(root, styles: HyperWordStyles | None = None):
+def _structure(root, styles=None):
+    """Comparable structure of a part; `styles` is hyper_part_styles() for that part."""
     _drop_direction_markup(root, styles)
     for node in root.iter():
         if node.tag in _TEXT:
             node.text = "__EDITABLE_TEXT__"
             node.attrib.pop(_SPACE, None)
     return etree.tostring(root, method="c14n")
+
+
+def hyper_part_styles(archive: ZipFile, part: str):
+    """The style resolver _structure needs for one package part."""
+    return hyper_direction_styles(archive, part, "docx" if part.startswith("word/") else "pptx")
 
 
 def hyper_validate_office_rewrite(
@@ -152,7 +187,6 @@ def hyper_validate_office_rewrite(
     generated_text = []
     targets_changed = []
     with ZipFile(original) as before, ZipFile(generated) as after:
-        styles = HyperWordStyles.from_package(before)
         names_match = before.namelist() == after.namelist()
         if not names_match:
             violations.append("Package part names or ordering changed.")
@@ -171,6 +205,7 @@ def hyper_validate_office_rewrite(
                 continue
             a, b = _parse(old_data), _parse(new_data)
             old_paragraphs, new_paragraphs = _paragraphs(a), _paragraphs(b)
+            styles = hyper_part_styles(before, name)
             if _structure(a, styles) != _structure(b, styles):
                 violations.append(f"Formatting or nontext structure changed: {name}")
             if len(old_paragraphs) != len(new_paragraphs):

@@ -471,14 +471,8 @@ class _Properties:
         if not self.children:
             return b""
         opening = self.open or b"<" + self.prefix + self.tag + b">"
-        return (
-            opening
-            + b"".join(child.data for child in self.children)
-            + b"</"
-            + self.prefix
-            + self.tag
-            + b">"
-        )
+        name = re.match(rb"<([^\s/>]+)", opening)[1]
+        return opening + b"".join(child.data for child in self.children) + b"</" + name + b">"
 
 
 def _direct(props: _Properties) -> dict:
@@ -605,9 +599,11 @@ def _descendants(node):
         stack.extend(current.children)
 
 
-def _drawing_text(segment: str, text_name: bytes, line_break: bytes) -> bytes:
+def _drawing_text(
+    segment: str, text_name: bytes, line_break: bytes, encoding: str = "utf-8"
+) -> bytes:
     lines = [
-        escape(line.replace("\x00tab\x00", "\t")).encode("utf-8", "xmlcharrefreplace")
+        escape(line.replace("\x00tab\x00", "\t")).encode(encoding, "xmlcharrefreplace")
         for line in segment.split("\x00br\x00")
     ]
     return line_break.join(
@@ -878,8 +874,13 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
         return (run.open_end, run.open_end, groups[0][0])
     # One run per direction, each keeping the original run's attributes.
     opening = data[run.start : run.open_end]
-    closing = b"</" + prefix + b"r>"
-    text_name = prefix + b"t"
+    run_prefix = _prefix(data, run)
+    closing = b"</" + run_prefix + b"r>"
+    encoding = (
+        "ascii"
+        if re.search(rb"encoding\s*=\s*['\"](?:us-ascii|ascii)['\"]", data[:200], re.I)
+        else "utf-8"
+    )
     out = []
     for properties, items in groups:
         body = []
@@ -887,6 +888,7 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             if isinstance(item, bytes):
                 body.append(item)
             elif word:
+                text_name = _prefix(data, item) + b"t"
                 body.append(
                     b"<"
                     + text_name
@@ -899,7 +901,10 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             else:
                 body.append(
                     _drawing_text(
-                        text, text_name, closing + b"<" + prefix + b"br/>" + opening + properties
+                        text,
+                        _prefix(data, item) + b"t",
+                        closing + b"<" + run_prefix + b"br/>" + opening + properties,
+                        encoding,
                     )
                 )
         out.append(opening + properties + b"".join(body) + closing)
@@ -957,11 +962,15 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_al
     new = _set_attr(tag or b"<" + prefix + b"pPr/>", b"rtl", b"1" if target else b"0")
     # PowerPoint alignment is physical: mirror left and right, as Word does by itself.
     alignment = _get_attr(new, b"algn")
+    level = _get_attr(new, b"lvl")
+    level = int(level) if level and level.isdigit() else 0
+    if alignment is None:
+        # The text body's own list style, then the layout and master.
+        local = _child(paragraph.parent, "lstStyle", _A) if paragraph.parent else None
+        local = local and _child(local, f"lvl{level + 1}pPr", _A)
+        alignment = local.attrs.get("algn") if local is not None else None
     if alignment is None and isinstance(styles, HyperSlideStyles):
-        level = _get_attr(new, b"lvl")
-        alignment = styles.alignment(
-            _placeholder(paragraph), int(level) if level and level.isdigit() else 0
-        )
+        alignment = styles.alignment(_placeholder(paragraph), level)
     mirrored = {"l": b"r", "r": b"l"}.get(alignment or "l")
     if mirrored:
         new = _set_attr(new, b"algn", mirrored)

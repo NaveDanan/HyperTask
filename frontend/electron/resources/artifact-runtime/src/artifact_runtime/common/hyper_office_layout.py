@@ -17,8 +17,7 @@ import pdfplumber
 from lxml import etree
 
 from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
-from artifact_runtime.common.hyper_office_direction import HyperWordStyles
-from artifact_runtime.common.hyper_office_validation import _structure
+from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
 from artifact_runtime.common.render import convert_to_pdf
 from artifact_runtime.errors import ArtifactError
 
@@ -432,7 +431,6 @@ def hyper_check_office_layout(
             )
     allowed = {blocks[i]["part"] for i in edits}
     with ZipFile(source) as a, ZipFile(candidate) as b:
-        styles = HyperWordStyles.from_package(a)
         if a.namelist() != b.namelist():
             issues.append({"type": "structure", "error": "Package part set changed."})
         for name in a.namelist():
@@ -441,6 +439,7 @@ def hyper_check_office_layout(
             old, new = a.read(name), b.read(name)
             if old == new:
                 continue
+            styles = hyper_part_styles(a, name)
             if name not in allowed or _structure(etree.fromstring(old), styles) != _structure(
                 etree.fromstring(new), styles
             ):

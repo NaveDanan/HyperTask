@@ -18,7 +18,7 @@ from artifact_runtime.common.hyper_office_blocks import (
     hyper_office_blocks,
 )
 from artifact_runtime.common.hyper_office_direction import hyper_resolve_classes
-from artifact_runtime.common.hyper_office_validation import _structure
+from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
 from artifact_runtime.documents.build import build_document
 from artifact_runtime.documents.edit import replace_text
 from artifact_runtime.presentations.build import build_deck
@@ -482,7 +482,9 @@ def test_powerpoint_mirrored_alignment_passes_the_structure_check(tmp_path):
         kind="pptx",
     )
     name = "ppt/slides/slide1.xml"
-    assert _structure(_part(source, name)) == _structure(_part(out, name))
+    with ZipFile(source) as archive:
+        styles = hyper_part_styles(archive, name)
+    assert _structure(_part(source, name), styles) == _structure(_part(out, name), styles)
 
 
 def test_powerpoint_line_break_keeps_hebrew_proofing(tmp_path):
@@ -622,3 +624,67 @@ def test_direction_changes_keep_the_shown_formatting_for_the_structure_check(tmp
         out = tmp_path / f"{index}-out.docx"
         replace_text(source, {old: new}, out)
         assert _structure(_part(source)) == _structure(_part(out)), properties
+
+
+def _edit_part(path, name, edit):
+    with ZipFile(path) as archive:
+        files = {item: archive.read(item) for item in archive.namelist()}
+    files[name] = edit(files[name])
+    with ZipFile(path, "w") as archive:
+        for item, data in files.items():
+            archive.writestr(item, data)
+    return path
+
+
+def _text_box_deck(path, list_style):
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    slide.shapes.add_textbox(0, 0, 3000000, 500000).text_frame.text = "Name"
+    deck.save(path)
+    return _edit_part(
+        path,
+        "ppt/slides/slide1.xml",
+        lambda data: data.replace(b"<a:lstStyle/>", list_style.encode()),
+    )
+
+
+def test_powerpoint_text_box_list_style_alignment_is_kept(tmp_path):
+    name = "ppt/slides/slide1.xml"
+    for algn, expected in (("ctr", None), ("r", "l")):
+        source = _text_box_deck(
+            tmp_path / f"{algn}.pptx", f'<a:lstStyle><a:lvl1pPr algn="{algn}"/></a:lstStyle>'
+        )
+        out = tmp_path / f"{algn}-out.pptx"
+        hyper_replace_office_text(source, {"Name": "שלום"}, out, kind="pptx")
+        (paragraph,) = _slide_paragraphs(out)
+        assert (paragraph.find(A + "pPr").get("rtl"), paragraph.find(A + "pPr").get("algn")) == (
+            "1",
+            expected,
+        )
+        with ZipFile(source) as archive:
+            styles = hyper_part_styles(archive, name)
+        assert _structure(_part(source, name), styles) == _structure(_part(out, name), styles)
+
+
+def test_split_runs_keep_their_own_prefix(tmp_path):
+    main = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    source = _english_paragraph(
+        tmp_path / "prefix.docx", f'<w:p><x:r xmlns:x="{main}"><x:t>Name</x:t></x:r></w:p>'
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Name": "שלום David"}, out)
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(_paragraphs(_part(out))[0])] == [
+        ("שלום", True),
+        (" David", False),
+    ]
+
+
+def test_split_drawing_runs_follow_an_ascii_part_encoding(tmp_path):
+    source = _edit_part(
+        _deck(tmp_path / "deck.pptx"),
+        "ppt/slides/slide1.xml",
+        lambda data: data.replace(b'encoding="UTF-8"', b'encoding="us-ascii"', 1),
+    )
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(source, {"Meeting with the team": "שלום David"}, out, kind="pptx")
+    assert _drawing_runs(_slide_paragraphs(out)[1]) == [("שלום", HE), (" David", None)]
