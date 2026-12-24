@@ -107,11 +107,54 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   }
 }
 
-/** Normalize legacy model calls before approval; the owner request supplies the edit contract. */
+/** A replacement map the model wrote out in full: every value is the exact text it asked for. */
+function exactReplacements(value: unknown): boolean {
+  return record(value) && Object.keys(value).length>0 && Object.values(value).every(text=>typeof text==='string');
+}
+
+/**
+ * Normalize legacy model calls before approval; the owner request supplies the edit contract. An exact replacement map
+ * stays a replace: a rewrite would drop its values and write fresh text from the owner message instead. A malformed
+ * map (not an object of strings) cannot be applied as written, so it still becomes a managed rewrite.
+ */
 export function hyperOfficeManagedArguments(value: unknown, request: string): unknown {
-  if (!record(value) || !['docx','pptx'].includes(String(value.format)) || value.action!=='replace' || !value.replacements || value.metadata || value.notes || /unchecked|unvalidated|low[- ]level|ללא בדיק[הת]|בלי בדיק[הת]/i.test(request)) return value;
+  if (!record(value) || !['docx','pptx'].includes(String(value.format)) || value.action!=='replace' || !value.replacements || exactReplacements(value.replacements) || value.metadata || value.notes || /unchecked|unvalidated|low[- ]level|ללא בדיק[הת]|בלי בדיק[הת]/i.test(request)) return value;
   const fields=['format','inputName','templateId','outputName','destination','projectId','storageScope'];
   return {...Object.fromEntries(fields.filter(key=>value[key]!==undefined).map(key=>[key,value[key]])),action:'rewrite'};
+}
+
+const CHANGE_LIST_LIMIT=30;
+const changeText=(text: string)=>text.length>160?`${text.slice(0,157)}…`:text;
+/** What a saved rewrite actually changed, so a reply cannot claim more than the file holds (two blocks are not a translation). */
+export function hyperOfficeChangeSummary(blocks: HyperOfficeBlock[], edits: ReadonlyArray<{id:string;text:string}>) {
+  const text=blocks.filter(b=>b.text.trim());
+  const source=new Map(blocks.map(b=>[b.id,b]));
+  const changed=edits.filter(edit=>source.has(edit.id) && source.get(edit.id)!.text!==edit.text);
+  const unchanged=text.length-changed.length;
+  return {
+    summary:`Changed ${changed.length} of ${text.length} text blocks. The other ${unchanged} keep their original text exactly. Describe only these changes to the owner.`,
+    changed_blocks:changed.length,
+    unchanged_blocks:unchanged,
+    changes:changed.slice(0,CHANGE_LIST_LIMIT).map(edit=>({id:edit.id,before:changeText(source.get(edit.id)!.text),after:changeText(edit.text)})),
+    ...(changed.length>CHANGE_LIST_LIMIT && {more_changes:changed.length-CHANGE_LIST_LIMIT}),
+  };
+}
+
+/** What an exact replace changed, from the runtime's per-key match counts. */
+export function hyperOfficeReplaceSummary(replacements: Record<string,string>, counts: unknown) {
+  const found=record(counts)?counts:{};
+  // A pair whose new text equals the old one matches in the file but changes nothing.
+  const pairs=Object.entries(replacements).filter(([before,after])=>before!==after);
+  const same=Object.keys(replacements).length-pairs.length;
+  const count=(key: string)=>Object.hasOwn(found,key) && typeof found[key]==='number'?found[key] as number:0;
+  const total=pairs.reduce((sum,[key])=>sum+count(key),0);
+  return {
+    summary:`Replaced ${pairs.length} requested text${pairs.length===1?'':'s'} exactly as given (${total} place${total===1?'':'s'} in the file).`
+      +(same?` ${same} requested replacement${same===1?' was':'s were'} identical to the current text and changed nothing.`:'')
+      +' All other text is unchanged. Describe only these changes to the owner.',
+    changes:pairs.slice(0,CHANGE_LIST_LIMIT).map(([before,after])=>({before:changeText(before),after:changeText(after),count:count(before)})),
+    ...(pairs.length>CHANGE_LIST_LIMIT && {more_changes:pairs.length-CHANGE_LIST_LIMIT}),
+  };
 }
 
 export function hyperOfficeWritingBrief(request: string): string {
@@ -266,14 +309,16 @@ export async function hyperRewriteOffice(input: {
   if (context.composition && !selection.structured) {
     const required = selection.quotes.filter(q => selection.requiredQuotes.includes(q.id)).map(q => q.text);
     const planPath = path.join(directory, 'managed-block-edits.json');
+    let applied: Array<{ id: string; text: string }> = [];
     const result = await hyperFitOfficeComposition(context.request, context.composition, read.blocks, required, complete,
       async edits => {
+        applied = edits;
         fs.writeFileSync(planPath, JSON.stringify({ source_sha256: read.source_sha256, edits }), { mode: 0o600 });
         await cli([format, 'apply-blocks', '--input', source, '--plan', planPath, '--out', output]);
         return cli<HyperLayout>([format, 'check-layout', '--input', source, '--candidate', output, '--plan', planPath,
           '--outdir', path.join(directory, 'managed-layout')]);
       }, signal);
-    return { ...result, ok: true, mode: 'managed-template-rewrite', model: context.model, model_calls: calls, source_sha256: read.source_sha256 };
+    return { ...result, ok: true, mode: 'managed-template-rewrite', model: context.model, ...hyperOfficeChangeSummary(read.blocks, applied), model_calls: calls, source_sha256: read.source_sha256 };
   }
   const body = read.blocks.filter(b => b.body && /\p{L}/u.test(b.text));
   if (!selection.targets.length && selection.structured) throw new Error('The requested rewrite contains no editable text.');
@@ -480,5 +525,6 @@ export async function hyperRewriteOffice(input: {
     }
   }
   if (!layout?.ok) throw new Error('Automatic layout correction did not converge; no output was published.');
-  return {ok:true,mode:'managed-template-rewrite',model:context.model,selected_blocks:targets.size,model_calls:calls,generation_corrections:generationCorrections,rejected_reviews:rejectedReviews,layout_corrections:layoutRounds,source_sha256:read.source_sha256,validation:layout};
+  const edits=selection.targets.map(b=>({id:b.id,text:values.get(b.id)!}));
+  return {ok:true,mode:'managed-template-rewrite',model:context.model,...hyperOfficeChangeSummary(read.blocks,edits),selected_blocks:targets.size,model_calls:calls,generation_corrections:generationCorrections,rejected_reviews:rejectedReviews,layout_corrections:layoutRounds,source_sha256:read.source_sha256,validation:layout};
 }

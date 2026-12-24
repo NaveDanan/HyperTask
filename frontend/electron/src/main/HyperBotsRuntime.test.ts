@@ -3087,18 +3087,31 @@ test.each(['bot_artifact_edit','bot_artifact_create'] as const)('a failed manage
 });
 
 
-test('legacy model Office replacements are normalized before approval and receive the original owner request',async()=>{
+test('malformed model Office replacements are normalized before approval and receive the original owner request',async()=>{
  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
  const request='Rewrite this Word reference with new quality-review text and preserve its layout.';
  let workerRequest:unknown;
  edit.run=async(_args,_signal,_fingerprint,options)=>{edit.runs++;workerRequest=options?.officeRewrite?.request;return {ok:true};};
- const engine=fakeEngine((_input,n)=>n===1?tools(call('legacy','bot_artifact_edit',{format:'docx',action:'replace',inputName:'reference.docx',outputName:'generated.docx',destination:'bot',replacements:{'mistyped old text':'model draft'},parts:['word/document.xml']})):say('Done.'));
+ const engine=fakeEngine((_input,n)=>n===1?tools(call('legacy','bot_artifact_edit',{format:'docx',action:'replace',inputName:'reference.docx',outputName:'generated.docx',destination:'bot',replacements:'{"mistyped old text":"model draft"',parts:['word/document.xml']})):say('Done.'));
  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
  runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the reference.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
  await runtime.post({roomId:'dm-scout',text:request,clientMessageId:randomUUID()});await runtime.idle();
  expect(edit.runs).toBe(1);
  expect(store.listApprovals().find(a=>a.toolCallId==='legacy')?.args).toEqual({format:'docx',action:'rewrite',inputName:'reference.docx',outputName:'generated.docx',destination:'bot'});
  expect(workerRequest).toBe(request);
+ await runtime.stop();
+});
+
+
+test('an exact Office replacement map reaches the edit tool unchanged',async()=>{
+ const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+ const args={format:'docx',action:'replace',inputName:'reference.docx',outputName:'generated.docx',destination:'bot',replacements:{'PLACEHOLDER NAME':'Dana Levi','16, 20XX':'24 December 2026'}};
+ const engine=fakeEngine((_input,n)=>n===1?tools(call('exact','bot_artifact_edit',args)):say('Done.'));
+ const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+ runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Edit letters.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+ await runtime.post({roomId:'dm-scout',text:'Rewrite the letter for Dana Levi and preserve its layout.',clientMessageId:randomUUID()});await runtime.idle();
+ expect(edit.runs).toBe(1);
+ expect(store.listApprovals().find(a=>a.toolCallId==='exact')?.args).toEqual(args);
  await runtime.stop();
 });
 
