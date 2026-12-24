@@ -54,6 +54,12 @@ it('says when a write was only simulated while editing', async () => {
   expect(toasts()).toEqual(['The app is being edited, so nothing was changed in HyperTask.', 'Some changes could not be made: 1.']);
 });
 
+it('tells changes HyperTask did not confirm apart from ones that were not made', async () => {
+  invoke.mockResolvedValue({ applied: [{ index: 0, id: 'v:0' }], failed: [{ index: 1, error: 'unconfirmed' }, { index: 2, error: 'filtered' }] });
+  expect(await addTasks([{ title: 'A' }, { title: 'B' }, { title: 'C' }])).toBe(1);
+  expect(toasts()).toEqual(['Some changes could not be made: 1.', 'HyperTask did not confirm 1 changes. They may have been made, so check HyperTask before trying again.']);
+});
+
 it('says what was left out when a later batch is refused after earlier ones were made', async () => {
   invoke.mockResolvedValueOnce({ applied: Array.from({ length: 25 }, (_, index) => ({ index, id: 'v:' + index })), failed: [] }).mockRejectedValueOnce(refusal('denied'));
   expect(await addTasks(Array.from({ length: 30 }, () => ({ title: 'A' })))).toBe(25);
@@ -95,6 +101,11 @@ it('does not read again when a window made from the current time moves by second
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(Date.parse(invoke.mock.calls[0]![1].from)).toBe(new Date(2027, 0, 4, 10, 0).getTime());
     await probe.unmount();
+    // A short window keeps covering the times asked for: its end rounds up.
+    const short = await mount(() => useHyperEvents({ from: new Date(2027, 0, 4, 10, 0, 10), to: new Date(2027, 0, 4, 10, 0, 50) }));
+    const args = invoke.mock.calls.at(-1)![1];
+    expect([Date.parse(args.from), Date.parse(args.to)]).toEqual([new Date(2027, 0, 4, 10, 0).getTime(), new Date(2027, 0, 4, 10, 1).getTime()]);
+    await short.unmount();
   } finally { vi.useRealTimers(); }
 });
 

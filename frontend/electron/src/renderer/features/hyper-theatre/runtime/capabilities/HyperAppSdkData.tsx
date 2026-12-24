@@ -18,12 +18,14 @@ const STRINGS = {
     unavailable: 'HyperTask data is not available here. Open the workspace this app belongs to.',
     notChanged: 'Nothing was changed in HyperTask.', simulated: 'The app is being edited, so nothing was changed in HyperTask.',
     partial: 'Some changes could not be made: {count}.',
+    unconfirmed: 'HyperTask did not confirm {count} changes. They may have been made, so check HyperTask before trying again.',
   },
   he: {
     readFailed: 'לא ניתן לקרוא את נתוני HyperTask שלך.', writeFailed: 'לא ניתן לשנות את נתוני HyperTask שלך.',
     unavailable: 'נתוני HyperTask לא זמינים כאן. צריך לפתוח את סביבת העבודה שהאפליקציה הזו שייכת אליה.',
     notChanged: 'שום דבר לא השתנה ב-HyperTask.', simulated: 'האפליקציה בעריכה, ולכן שום דבר לא השתנה ב-HyperTask.',
     partial: 'חלק מהשינויים לא בוצעו: {count}.',
+    unconfirmed: 'HyperTask לא אישר {count} שינויים. ייתכן שהם בוצעו, אז כדאי לבדוק ב-HyperTask לפני שמנסים שוב.',
   },
 } as const;
 const text = (key: keyof typeof STRINGS.en, count?: number) => STRINGS[hyperHebrew() ? 'he' : 'en'][key].replace('{count}', String(count ?? ''));
@@ -46,15 +48,16 @@ const compact = <T extends Record<string, unknown>>(value: T) => Object.fromEntr
 
 /**
  * A date-time as ISO text in this computer's time zone, with its offset (`2027-01-12T00:00:00.000+02:00`), so a day
- * keeps its local midnight: a Date, a timestamp, an ISO string, or a `YYYY-MM-DD` day. `minute` drops seconds, so a
- * read window made from `new Date()` on every render does not read again each time.
+ * keeps its local midnight: a Date, a timestamp, an ISO string, or a `YYYY-MM-DD` day. `minute` rounds down (or up) to
+ * a whole minute, so a read window made from `new Date()` on every render does not read again each time, and still
+ * covers the times asked for.
  */
-function iso(value: unknown, minute = false): string | undefined {
+function iso(value: unknown, minute?: 'down' | 'up'): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const day = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
   const date = new Date(day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!).getTime() : value instanceof Date ? value.getTime() : new Date(value as string | number).getTime());
   if (!Number.isFinite(date.getTime()) || date.getFullYear() < 1 || date.getFullYear() > 9999) return undefined;
-  if (minute) date.setSeconds(0, 0);
+  if (minute && (date.getSeconds() || date.getMilliseconds())) date.setSeconds(minute === 'up' ? 60 : 0, 0);
   const pad = (n: number, width = 2) => String(Math.abs(n)).padStart(width, '0');
   const offset = -date.getTimezoneOffset();
   return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
@@ -114,8 +117,8 @@ export function useHyperTasks(options?: { query?: unknown; projectId?: unknown }
 export function useHyperEvents(options?: { from?: unknown; to?: unknown; query?: unknown; projectId?: unknown }) {
   // Without dates: from today for a month.
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const from = iso(options?.from, true) ?? iso(today)!;
-  let to = iso(options?.to, true) ?? iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 31))!;
+  const from = iso(options?.from, 'down') ?? iso(today)!;
+  let to = iso(options?.to, 'up') ?? iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 31))!;
   if (Date.parse(to) <= Date.parse(from)) to = iso(Date.parse(from) + 86_400_000)!;
   return useHyperData<HyperEvent>('events', { from, to, query: optional(options?.query, 200), projectId: idOf(options?.projectId) });
 }
@@ -128,24 +131,27 @@ export function useHyperContacts(query?: unknown) {
 
 /** Sends changes in batches of 25 (one confirmation each) and returns how many were made. */
 async function write(changes: Record<string, unknown>[], skipped: number): Promise<number> {
-  let applied = 0, failed = skipped, simulated = false;
+  let applied = 0, failed = skipped, unconfirmed = 0, simulated = false;
   for (let start = 0; start < changes.length; start += BATCH) {
     const chunk = changes.slice(start, start + BATCH);
     try {
       const result = await hyperInvoke<{ applied?: unknown; failed?: unknown; simulated?: unknown } | null>('data.write', { changes: chunk });
       applied += Array.isArray(result?.applied) ? result.applied.length : 0;
-      failed += Array.isArray(result?.failed) ? result.failed.length : 0;
+      // A change HyperTask did not confirm may have been made: it is told apart, so the person checks before trying again.
+      for (const item of Array.isArray(result?.failed) ? result.failed as { error?: unknown }[] : []) if (item?.error === 'unconfirmed') unconfirmed++; else failed++;
       simulated ||= result?.simulated === true;
     } catch (error) {
       // A refusal or a failure stops the remaining batches: the person answered for this write. When earlier batches
       // were made, the message says what was left out rather than that nothing changed.
       if (!applied) failure(error, 'writeFailed');
       else if (hyperErrorCode(error) !== 'cancelled') hyperToast(text('partial', failed + changes.length - start), { tone: 'danger' });
+      if (unconfirmed) hyperToast(text('unconfirmed', unconfirmed), { tone: 'danger' });
       return applied;
     }
   }
   if (simulated) hyperToast(text('simulated'));
   if (failed) hyperToast(text('partial', failed), { tone: 'danger' });
+  if (unconfirmed) hyperToast(text('unconfirmed', unconfirmed), { tone: 'danger' });
   return applied;
 }
 const list = (value: unknown) => Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [];

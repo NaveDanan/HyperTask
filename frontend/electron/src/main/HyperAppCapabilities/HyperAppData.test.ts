@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperAppCallReply, HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { hyperAppData } from '@shared/HyperAppCapabilities/HyperAppDataContract';
 import { HyperBotsToolError } from '../HyperBotsRuntime';
+import { hyperAllDayLastDay } from '../HyperBotsProjectTasks';
 import { createHyperAppData, type HyperAppDataBackend } from './HyperAppData';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
 import type { HyperAppCall, HyperAppServices } from './HyperAppMain';
@@ -26,6 +27,12 @@ const projectTasks: Record<string, object[]> = {
   gantt1: [{ rowId: 'r1', title: 'Board task', description: '', status: 'Done', assignees: [], startDate: null, endDate: null }, { rowId: 'r3', title: 'Timeline task', description: '', status: null, assignees: [], startDate: '2027-02-01', endDate: '2027-02-03' }],
 };
 
+// Two calendars of one table on different date fields show the same row on two days; one event shows in both on one day.
+const projectEvents: Record<string, object[]> = {
+  cal1: [{ rowId: 'e1', title: 'Audit', description: '', start: '2027-12-03T09:00:00.000Z', end: '2027-12-03T10:00:00.000Z', allDay: false }, { rowId: 'e2', title: 'Same', description: '', start: '2027-12-05T09:00:00.000Z', end: '2027-12-05T10:00:00.000Z', allDay: false }],
+  cal2: [{ rowId: 'e1', title: 'Audit', description: '', start: '2027-12-09T09:00:00.000Z', end: '2027-12-09T10:00:00.000Z', allDay: false }, { rowId: 'e2', title: 'Same', description: '', start: '2027-12-05T09:00:00.000Z', end: '2027-12-05T10:00:00.000Z', allDay: false }],
+};
+
 function fakeBackend() {
   let workspace = 'w';
   const backend = {
@@ -33,7 +40,11 @@ function fakeBackend() {
     workspace: vi.fn(async () => workspace),
     due: vi.fn(async (_viewId: string, rowIds: string[]) => new Map(rowIds.map(rowId => [rowId, '2027-01-05']))),
     contacts: vi.fn(async (_workspaceId: string) => [contact, { ...contact, id: 'c2', displayName: 'Avi Cohen', email: 'avi@work.example', personalEmail: 'boss@home.example', tags: ['boss'], company: 'Other', department: 'Sales', jobTitle: 'Lead' }]),
-    statuses: vi.fn(async (_viewId: string | undefined): Promise<{ names: string[]; todo?: string }> => ({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do' })),
+    destination: vi.fn(async (_viewId: string | undefined): Promise<{ names: string[]; todo?: string; filtered: boolean }> => ({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do', filtered: false })),
+    projectViews: vi.fn(async () => [
+      { viewId: 'board1', projectId: 'p1', kind: 'board' }, { viewId: 'gantt1', projectId: 'p1', kind: 'gantt' },
+      { viewId: 'cal1', projectId: 'p1', kind: 'calendar' }, { viewId: 'cal2', projectId: 'p1', kind: 'calendar' },
+    ]),
     tasks: {
       search: vi.fn(async (input: { viewId?: string }) => input.viewId ? { viewId: input.viewId, nextOffset: null, tasks: (projectTasks[input.viewId] ?? []).map(task => ({ ...task })) } : ({
         viewId: 'general', nextOffset: 2, tasks: [
@@ -41,7 +52,7 @@ function fakeBackend() {
           { rowId: 'r2', title: 'Gantt task', description: '', status: null, assignees: [], startDate: '2027-01-01', endDate: '2027-01-09', viewId: 'gantt1', project: null, generalOwn: true },
         ],
       })),
-      searchEvents: vi.fn(async () => ({ viewId: 'cal', nextOffset: null, events: [{ rowId: 'e1', title: 'Meet', description: 'x', start: '2027-01-01T09:00:00.000Z', end: '2027-01-01T10:00:00.000Z', allDay: false, viewId: 'cal', project: null, generalOwn: true }] })),
+      searchEvents: vi.fn(async (input: { viewId?: string }) => input.viewId ? { viewId: input.viewId, nextOffset: null, events: (projectEvents[input.viewId] ?? []).map(event => ({ ...event })) } : ({ viewId: 'cal', nextOffset: null, events: [{ rowId: 'e1', title: 'Meet', description: 'x', start: '2027-01-01T09:00:00.000Z', end: '2027-01-01T10:00:00.000Z', allDay: false, viewId: 'cal', project: null, generalOwn: true }] })),
       listProjects: vi.fn(async () => ({ projects: [{ projectId: 'p1', name: 'Finance', path: 'Finance', views: [
         { viewId: 'cal1', kind: 'calendar', path: 'Finance / Calendar' }, { viewId: 'gantt1', kind: 'gantt', path: 'Finance / Timeline' }, { viewId: 'board1', kind: 'board', path: 'Finance / Kanban' },
       ] }] })),
@@ -152,6 +163,14 @@ describe('data.read', () => {
     expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1', limit: 1 })).toMatchObject({ value: { items: [{ id: 'board1:r1' }], nextOffset: 1 } });
     expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1', offset: 1, limit: 1 })).toMatchObject({ value: { items: [{ id: 'gantt1:r3' }], nextOffset: null } });
     expect(await t.call('data.read', { kind: 'tasks', projectId: 'unknown' })).toEqual({ ok: true, blobs: [], value: { items: [], nextOffset: null } });
+    // Calendars keep an event per day it shows on, once per day.
+    const events = t.call('data.read', { kind: 'events', projectId: 'p1' });
+    await t.answer('allow', 3);
+    expect((await events as { value: { items: { id: string; start: string }[] } }).value.items.map(event => event.id + ' ' + event.start.slice(0, 10)))
+      .toEqual(['cal1:e1 2027-12-03', 'cal1:e2 2027-12-05', 'cal2:e1 2027-12-09']);
+    // A view that cannot be read fails the read rather than leaving its items out.
+    t.backend.tasks.search.mockRejectedValueOnce(new HyperBotsToolError('refused', 'HyperTask could not return a result.'));
+    expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1' })).toEqual({ ok: false, error: 'unavailable' });
   });
 
   it('reads nothing when the account has another workspace open, before or during the read', async () => {
@@ -230,11 +249,66 @@ describe('data.write', () => {
     expect(t.backend.tasks.create).toHaveBeenNthCalledWith(2, { title: 'Lower case', status: 'Doing' }, expect.anything(), 'fp-general');
     expect(t.backend.tasks.update).toHaveBeenCalledWith({ viewId: 'board1', rowId: 'r1', status: 'no status' }, expect.anything(), 'fp-board1:r1');
     // A board without a status column gets no status, and a new task there shows none.
-    t.backend.statuses.mockResolvedValue({ names: [] });
+    t.backend.destination.mockResolvedValue({ names: [], filtered: false });
     const bare = t.call('data.write', { changes: [{ type: 'task.create', title: 'Bare', projectId: 'p1' }, { type: 'task.create', title: 'Done?', status: 'Done', projectId: 'p1' }] });
     expect((await t.answer('allow', 2)).rows).toEqual([{ label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'Finance / Kanban' } }, value: 'Bare' }]);
     expect(await bare).toMatchObject({ value: { applied: [{ index: 0 }], failed: [{ index: 1, error: 'invalid' }] } });
     expect(t.backend.tasks.create).toHaveBeenLastCalledWith({ viewId: 'board1', title: 'Bare' }, expect.anything(), 'fp-board1');
+  });
+
+  it('refuses a new task on a filtered board, which would fill in values the card did not show', async () => {
+    const t = setup();
+    t.backend.destination.mockResolvedValue({ names: ['To Do', 'Done'], todo: 'To Do', filtered: true });
+    const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'New' }, { type: 'task.update', id: 'board1:r1', status: 'Done' }] });
+    expect((await t.answer('allow')).rows).toEqual([
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
+      { label: { key: 'hyperApps.cap.data.field.status' }, value: 'Done' },
+    ]);
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 1 }], failed: [{ index: 0, error: 'filtered' }] } });
+    expect(t.backend.tasks.create).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing to a destination whose status column or project changed after the card was shown', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'Close books', status: 'Done' }, { type: 'task.update', id: 'board1:r1', title: 'Renamed' }] });
+    await vi.waitFor(() => expect(t.asks()).toHaveLength(1));
+    // The column was renamed, and the board moved to another project, while the card was open.
+    t.backend.destination.mockResolvedValue({ names: ['To Do', 'Completed'], todo: 'To Do', filtered: false });
+    t.backend.tasks.listProjects.mockResolvedValue({ projects: [{ projectId: 'p2', name: 'Other', path: 'Other', views: [{ viewId: 'board1', kind: 'board', path: 'Other / Kanban' }] }] });
+    await t.answer('allow', 1);
+    expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'changed' }, { index: 1, error: 'changed' }] } });
+    expect(t.backend.tasks.create).not.toHaveBeenCalled();
+    expect(t.backend.tasks.update).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the lists after a write that may have been made', async () => {
+    const t = setup();
+    t.backend.tasks.create.mockRejectedValueOnce(new HyperBotsToolError('transport', 'HyperTask created a row without returning its ID.'));
+    const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'Maybe' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'unconfirmed' }] } });
+    expect(t.events).toContainEqual(expect.objectContaining({ event: 'data.changed', data: { kinds: ['tasks'] } }));
+  });
+
+  it('keeps the last day of an all-day event across a daylight saving change, and shows seconds when a time has them', async () => {
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const t = setup();
+      const reply = t.call('data.write', { changes: [
+        // March 14, 2027 is the change in New York: the end midnight is -04:00, the day before it -05:00.
+        { type: 'event.create', title: 'Fair', start: '2027-03-10T00:00:00.000-05:00', end: '2027-03-15T00:00:00.000-04:00', allDay: true },
+        { type: 'event.create', title: 'Call', start: '2027-01-04T09:30:59Z' },
+      ] });
+      const card = await t.answer('allow');
+      await reply;
+      expect(t.backend.tasks.createEvent).toHaveBeenNthCalledWith(1, expect.objectContaining({ end: '2027-03-15T00:00:00-05:00' }), expect.anything(), 'fp-event');
+      expect(hyperAllDayLastDay({ start: '2027-03-10T00:00:00.000-05:00', end: '2027-03-15T00:00:00-05:00', allDay: true }).end).toBe('2027-03-14T00:00:00-05:00');
+      expect(card.rows).toContainEqual({ label: { key: 'hyperApps.cap.data.field.day' }, value: '2027-03-10 – 2027-03-14' });
+      expect(card.rows).toContainEqual({ label: { key: 'hyperApps.cap.data.field.start' }, value: '2027-01-04 04:30:59' });
+    } finally {
+      if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
   });
 
   it('writes the plan the card showed, never the arguments handed to run', async () => {

@@ -53,8 +53,8 @@ export const hyperAppData = hyperAppContract({
   manifest: [
     { name: 'useHyperTasks', signature: 'useHyperTasks({query?, projectId?}?): {items: {id, title, status, done, due, projectId, assignees: string[]}[], ready, blocked, reload()} (the person\'s HyperTask tasks, at most 500)' },
     { name: 'useHyperEvents', signature: 'useHyperEvents({from, to}): {items: {id, title, start, end, allDay, projectId}[], ready, blocked, reload()} (calendar events between two dates, at most 500)' },
-    { name: 'useHyperProjects', signature: 'useHyperProjects(): {items: {id, name}[], ready, blocked, reload()}' },
-    { name: 'useHyperContacts', signature: 'useHyperContacts(query?): {items: {id, name, email, phone, company, jobTitle, department}[], ready, blocked, reload()}' },
+    { name: 'useHyperProjects', signature: 'useHyperProjects(): {items: {id, name}[], ready, blocked, reload()} (at most 500)' },
+    { name: 'useHyperContacts', signature: 'useHyperContacts(query?): {items: {id, name, email, phone, company, jobTitle, department}[], ready, blocked, reload()} (work details; at most 500)' },
     { name: 'addTasks', signature: 'addTasks({title, description?, status?, projectId?}[]): Promise<number> (asks the person to confirm; resolves the number added)' },
     { name: 'updateTask', signature: 'updateTask(id, {title?, description?, status?}): Promise<boolean> (asks the person to confirm)' },
     { name: 'addEvents', signature: 'addEvents({title, start, end?, allDay?, description?, projectId?}[]): Promise<number> (asks the person to confirm; resolves the number added)' },

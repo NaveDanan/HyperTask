@@ -7,7 +7,7 @@ import { SingleSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2
 import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
 import { RepeatedViewPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import type { HyperBotsProjectCore } from '../HyperBotsProjectCore';
-import { hyperAppDataStatuses } from './HyperAppDataStatus';
+import { hyperAppDataDestination } from './HyperAppDataDestination';
 
 const select = (id: string, name: string, options: string[]) => ({
   id, name, fieldType: FieldType.SingleSelect,
@@ -16,13 +16,13 @@ const select = (id: string, name: string, options: string[]) => ({
 const date = (id: string, name: string) => ({ id, name, fieldType: FieldType.DateTime });
 
 /** A core that answers the reads the status reader makes, for one view. */
-function core(view: MessageInitShape<typeof ViewPBSchema>, fields: MessageInitShape<typeof RepeatedFieldPBSchema>['items'], group?: string) {
+function core(view: MessageInitShape<typeof ViewPBSchema>, fields: MessageInitShape<typeof RepeatedFieldPBSchema>['items'], group?: string, filtered = false) {
   const reads: string[] = [];
   const answers: Record<string, [DescMessage, object]> = {
     GetAllViews: [RepeatedViewPBSchema, { items: [view] }],
     GetView: [ViewPBSchema, view],
     GetFields: [RepeatedFieldPBSchema, { items: fields }],
-    GetDatabaseSetting: [DatabaseViewSettingPBSchema, group ? { groupSettings: { items: [{ fieldId: group }] } } : {}],
+    GetDatabaseSetting: [DatabaseViewSettingPBSchema, { ...(group ? { groupSettings: { items: [{ fieldId: group }] } } : {}), ...(filtered ? { filters: { items: [{ id: 'f1' }] } } : {}) }],
     GetGroups: [RepeatedGroupPBSchema, {}],
     GetDatabase: [DatabasePBSchema, { rows: [] }],
   };
@@ -36,29 +36,29 @@ function core(view: MessageInitShape<typeof ViewPBSchema>, fields: MessageInitSh
   };
 }
 
-describe('hyperAppDataStatuses', () => {
+describe('hyperAppDataDestination', () => {
   it("reads a Kanban's grouping column, and finds General's Kanban when no view is named", async () => {
     const general = { id: 'g', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board, oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_general_kanban: true }) } };
     const { core: fake } = core(general, [select('stage', 'Stage', ['Backlog', 'Doing', 'Done']), select('status', 'Status', ['Other'])], 'stage');
-    expect(await hyperAppDataStatuses(fake)).toEqual({ names: ['Backlog', 'Doing', 'Done'], todo: 'Backlog' });
+    expect(await hyperAppDataDestination(fake)).toEqual({ names: ['Backlog', 'Doing', 'Done'], todo: 'Backlog', filtered: false });
   });
 
   it('falls back to a single select named Status, and has no column for a new task when none is To Do', async () => {
     const board = { id: 'b', name: 'Kanban', layout: ViewLayoutPB.Board };
-    expect(await hyperAppDataStatuses(core(board, [date('due', 'Due'), select('s', 'status', ['Waiting', 'Shipped'])]).core, 'b')).toEqual({ names: ['Waiting', 'Shipped'], todo: undefined });
-    expect(await hyperAppDataStatuses(core(board, [date('due', 'Due')]).core, 'b')).toEqual({ names: [] });
+    expect(await hyperAppDataDestination(core(board, [date('due', 'Due'), select('s', 'status', ['Waiting', 'Shipped'])]).core, 'b')).toEqual({ names: ['Waiting', 'Shipped'], todo: undefined, filtered: false });
+    expect(await hyperAppDataDestination(core(board, [date('due', 'Due')]).core, 'b')).toEqual({ names: [], todo: undefined, filtered: false });
+    // A filtered board fills a new row's filtered fields itself.
+    expect((await hyperAppDataDestination(core(board, [date('due', 'Due')], undefined, true).core, 'b')).filtered).toBe(true);
   });
 
   it("reads a Gantt's colour field when it holds statuses, as tasks are written there", async () => {
     const gantt = { id: 't', name: 'Timeline', layout: ViewLayoutPB.Grid, oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_layout: 'gantt', hyper_gantt: { start_field_id: 'from', end_field_id: 'to', color_field_id: 'phase' } }) } };
     const fields = [date('from', 'Start'), date('to', 'End'), select('phase', 'Phase', ['New', 'Active', 'Closed']), select('status', 'Status', ['Ignored'])];
-    const { core: fake, reads } = core(gantt, fields);
-    expect(await hyperAppDataStatuses(fake, 't')).toEqual({ names: ['New', 'Active', 'Closed'], todo: 'New' });
-    expect(reads).not.toContain('GetDatabaseSetting');
+    expect(await hyperAppDataDestination(core(gantt, fields).core, 't')).toEqual({ names: ['New', 'Active', 'Closed'], todo: 'New', filtered: false });
   });
 
-  it('is empty when General has no Kanban yet', async () => {
+  it("has the default board's columns when General has no Kanban yet, since the first task makes one", async () => {
     const calendar = { id: 'c', name: 'Calendar', layout: ViewLayoutPB.Calendar };
-    expect(await hyperAppDataStatuses(core(calendar, []).core)).toEqual({ names: [] });
+    expect(await hyperAppDataDestination(core(calendar, []).core)).toEqual({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do', filtered: false });
   });
 });
