@@ -1,13 +1,30 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'electron-vite';
+import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const shared = resolve(__dirname, 'src/shared');
 
+/**
+ * The vision worker bundles onnxruntime-web (a dev dependency, so its 145 MB package is not shipped) and loads the
+ * runtime's WebAssembly and its loader from `out/main/ort`, which only these two files are copied to.
+ */
+const onnxRuntime = (): Plugin => ({
+  name: 'hyper-onnx-runtime',
+  generateBundle() {
+    const dist = resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+    for (const name of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {
+      this.emitFile({ type: 'asset', fileName: `ort/${name}`, source: readFileSync(resolve(dist, name)) });
+    }
+  },
+});
+
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
+    plugins: [onnxRuntime()],
     // Bundle the document parsers: loading them from hundreds of node_modules files can take 25 s when
     // on-access scanning slows each file open, and every document worker loads its parser again.
     build: { externalizeDeps: { exclude: ['exceljs', 'mammoth', 'jszip'] }, rollupOptions: {

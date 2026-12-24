@@ -2,7 +2,22 @@
   "hyperApps": {
     "cap": {
       "vision": {
-        "name": "Images"
+        "name": "Images",
+        "ask": {
+          "title": "Download the background removal model?",
+          "what": "Background removal runs on this computer and needs a model file, downloaded once. Images never leave this computer.",
+          "once": "After that, apps remove backgrounds without asking. If you already have this file, choose it instead.",
+          "size": "Size",
+          "source": "From",
+          "model": "Model",
+          "download": "Download",
+          "choose": "Choose a model file"
+        },
+        "progress": {
+          "download": "Downloading the background removal model: {done} of {total} MB",
+          "copy": "Copying the model file: {done} of {total} MB",
+          "working": "Removing the background…"
+        }
       }
     }
   }
