@@ -131,7 +131,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
   const inert = (name: string, value: string) => (name === 'opacity' && parseFloat(value) === 1)
     || (name === 'filter' && /^(?:none|blur\(0(?:px)?\))$/.test(value.trim())) || (name === 'transform' && !/scale|matrix/.test(value));
   /** Style rules of the app's stylesheet: Tailwind's theme, preflight and property defaults left out, media that do not apply skipped. */
-  let appRules: { selector: string; names: string[] }[] | undefined;
+  let appRules: { selector: string; names: string[] }[] | undefined; // read once per inspection (media queries change with the viewport)
   const rules = () => {
     if (appRules) return appRules;
     const found: { selector: string; names: string[] }[] = [];
@@ -152,11 +152,17 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     try { walk((document.getElementById('hyper-app-css') as HTMLStyleElement | null)?.sheet?.cssRules ?? []); } catch { /* no readable app stylesheet */ }
     return appRules = found;
   };
-  const kit = (element: Element, property: keyof typeof LONGHANDS) => {
-    if (!Array.from(element.classList).some(name => name.startsWith('hy-'))) return false;
-    const pattern = LONGHANDS[property], style = (element as HTMLElement).style;
-    for (let index = 0; style && index < style.length; index++) if (pattern.test(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return false;
-    return !rules().some(rule => rule.names.some(name => pattern.test(name)) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
+  /** The app set a property matching `pattern` on this element: inline, or through a rule in its stylesheet. */
+  const appSets = (element: Element, pattern: RegExp) => {
+    const style = (element as HTMLElement).style;
+    for (let index = 0; style && index < style.length; index++) if (pattern.test(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return true;
+    return rules().some(rule => rule.names.some(name => pattern.test(name)) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
+  };
+  const kit = (element: Element, pattern: RegExp) => Array.from(element.classList).some(name => name.startsWith('hy-')) && !appSets(element, pattern);
+  /** One border edge, by its physical or logical name (a horizontal page; inline-start is the right edge when right to left). */
+  const edge = (side: 'top' | 'right' | 'bottom' | 'left', rtl: boolean) => {
+    const logical = { top: 'block-start', bottom: 'block-end', left: rtl ? 'inline-end' : 'inline-start', right: rtl ? 'inline-start' : 'inline-end' }[side];
+    return new RegExp(`^border-(?:${side}|${logical})-(?:width|style|color)$`);
   };
   /** Effective opacity (the element and all its ancestors) above 5%. */
   const opaque = (element: Element) => {
@@ -171,8 +177,8 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     let fade = 1, owned = true;
     for (let node: Element | null = element; node; node = node.parentElement) {
       const css = getComputedStyle(node);
-      // The text must be the kit's; wrappers above it may also be plain (no class, no style: #hyper-root, body).
-      owned &&= kit(node, 'color') || (node !== element && !node.classList.length && !node.getAttribute('style'));
+      // The text must be the kit's, and nothing up to its surface may have a colour the app set (layout classes are fine).
+      owned &&= node === element ? kit(node, LONGHANDS.color) : !appSets(node, LONGHANDS.color);
       if (css.backgroundImage && css.backgroundImage !== 'none') return null;
       const bg = parse(css.backgroundColor);
       if (!bg) return null;
@@ -197,6 +203,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
   };
 
   const measure = () => {
+    appRules = undefined;
     const body = document.body, html = document.documentElement;
     const width = html.clientWidth || innerWidth, height = innerHeight;
     const dark = html.getAttribute('data-theme') === 'dark';
@@ -238,7 +245,9 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
           const box = element as HTMLElement, css = getComputedStyle(element);
           if (!(box.scrollWidth > box.clientWidth + 1) || css.overflowX !== 'visible') return 0;
           const rect = element.getBoundingClientRect();
-          return css.direction === 'rtl' ? start - (rect.right - box.scrollWidth) : rect.left + box.scrollWidth - start - width;
+          // scrollWidth covers the padding box, so measure from inside the border.
+          return css.direction === 'rtl' ? start - (rect.right - (parseFloat(css.borderRightWidth) || 0) - box.scrollWidth)
+            : rect.left + (parseFloat(css.borderLeftWidth) || 0) + box.scrollWidth - start - width;
         };
         const spills = elements.map(element => [element, reach(element)] as const).filter(([element, far]) => far > 1 && shown(element) && !clipped(element));
         for (const [element, far] of spills) {
@@ -263,7 +272,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       const flagged: Element[] = [];
       for (const element of elements) {
         if (light.length >= 3) break;
-        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element)) || kit(element, 'background')) continue;
+        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element)) || kit(element, LONGHANDS.background)) continue;
         const bg = parse(getComputedStyle(element).backgroundColor);
         if (!bg || bg[3] < 0.9 || luminance(bg) < 0.6) continue;
         const rect = element.getBoundingClientRect();
@@ -275,12 +284,14 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       for (const element of elements) {
         if (lines.length >= 3) break;
         const css = getComputedStyle(element) as unknown as Record<string, string>;
-        const bright = ['Top', 'Right', 'Bottom', 'Left'].some(side => {
+        const bright = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(side => {
           if (!(parseFloat(css[`border${side}Width`]) >= 1) || /^(?:none|hidden)$/.test(css[`border${side}Style`])) return false;
           const color = parse(css[`border${side}Color`]);
           return !!color && color[3] >= 0.5 && luminance(color) >= 0.6;
         });
-        if (!bright || kit(element, 'border') || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
+        const rtl = css.direction === 'rtl';
+        // Only an edge the app styled counts: border-t-0 on a kit hero leaves its bottom rule the kit's.
+        if (!bright.length || bright.every(side => kit(element, edge(side.toLowerCase() as 'top', rtl))) || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
         lines.push({ at: at(element), what: what(element) });
       }
     }
@@ -294,16 +305,24 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       let rect = element.getBoundingClientRect();
       const label = element.matches('input[type=checkbox],input[type=radio]') ? element.closest('label') : null;
       if (label) rect = label.getBoundingClientRect();
-      // WCAG 2.2 target size minimum (2.5.8): 24 x 24 CSS px.
-      if (Math.min(rect.width, rect.height) >= 23.5 || kit(element, 'size')) continue;
-      targets.push({ at: at(element), what: what(element), width: Math.round(rect.width), height: Math.round(rect.height) });
+      // WCAG 2.2 target size minimum (2.5.8): 24 x 24 CSS px. A scale the app put on a wrapper (the kit puts
+      // className on a switch's label) shrinks the kit's target too.
+      if (Math.min(rect.width, rect.height) >= 24) continue;
+      let scaled = false;
+      for (let node = element.parentElement; node && node !== body && !scaled; node = node.parentElement) scaled = appSets(node, /^(?:zoom|scale|transform)$/);
+      if (!scaled && kit(element, LONGHANDS.size)) continue;
+      targets.push({ at: at(element), what: what(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 });
     }
 
     const tiny: HyperTheatreInspection['tiny'] = [];
     for (const { element, value } of texts) {
       if (tiny.length >= 5) break;
       const size = parseFloat(getComputedStyle(element).fontSize);
-      if (size > 0 && size < 10.5 && !kit(element, 'size') && !tiny.some(item => item.at && item.at === at(element))) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
+      if (!(size > 0 && size < 10.5) || tiny.some(item => item.at && item.at === at(element))) continue;
+      // Follow the size up while it is inherited: a text-[8px] on a stack is the app's even inside a kit row.
+      let owned = Array.from(element.classList).some(name => name.startsWith('hy-'));
+      for (let node: Element | null = element; owned && node && node !== body && parseFloat(getComputedStyle(node).fontSize) === size; node = node.parentElement) owned = !appSets(node, /^(?:font-size|zoom)$/);
+      if (!owned) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
     }
     const text = texts.reduce((sum, item) => sum + item.value.length, 0);
     return { theme: html.getAttribute('data-theme') || 'light', width, height, text, media, overflow, contrast: low, light, lines, targets, tiny };

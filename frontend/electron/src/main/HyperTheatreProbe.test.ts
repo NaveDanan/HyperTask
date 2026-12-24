@@ -214,6 +214,49 @@ it('skips the kit\'s own styling but still reports what the app set on kit eleme
   sheet.remove();
 }, 10000);
 
+it('follows what the app set around kit elements: wrapper colours, one border edge, a scaled label, inherited tiny text', async () => {
+  document.documentElement.setAttribute('data-theme', 'dark');
+  const sheet = document.createElement('style'); sheet.id = 'hyper-app-css';
+  sheet.textContent = `.flex { display: flex; }
+#panel { background-color: #fff; }
+.no-top { border-top-width: 0px; }
+.half { transform: scale(0.5); }
+.eight { font-size: 8px; }`;
+  document.head.append(sheet);
+  const make = (tag: string, at: string, classes: string, width: number, height: number, text = '') => {
+    const element = document.createElement(tag); element.className = classes; element.setAttribute('data-hyper-at', at); if (text) element.textContent = text; return place(element, width, height);
+  };
+  // Not reported: kit text on a kit tab through a layout-only wrapper, the kit's bottom rule under border-t-0.
+  const tabs = make('div', 'App.tsx:1', 'hy-tabs', 300, 36), flex = make('div', 'App.tsx:1', 'flex', 300, 36), today = make('span', 'App.tsx:1', 'hy-tab__label', 60, 20, 'Today');
+  tabs.append(flex); flex.append(today);
+  const hero = make('header', 'App.tsx:3', 'hy-hero no-top', 600, 120);
+  // Reported: kit text on a background the app set on a plain wrapper, a switch inside a label the app scaled,
+  // and a kit row whose 8px comes from the app's stack.
+  const panel = place(Object.assign(document.createElement('div'), { id: 'panel' }), 300, 60), ghost = make('span', 'App.tsx:2', 'hy-button__label', 60, 20, 'Ghost');
+  panel.append(ghost);
+  const field = make('label', 'App.tsx:4', 'hy-switch-field half', 100, 20), toggle = make('button', 'App.tsx:4', 'hy-switch', 22, 13); toggle.setAttribute('role', 'switch');
+  field.append(toggle);
+  const stack = make('div', 'App.tsx:5', 'hy-stack eight', 300, 40), row = make('div', 'App.tsx:6', 'hy-row', 300, 20, 'Due today');
+  stack.append(row);
+  document.body.append(tabs, hero, panel, field, stack);
+  const white = 'rgb(250, 250, 250)', ink = 'rgb(20, 20, 20)';
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([
+    [document.body, { backgroundColor: ink }],
+    [tabs, { backgroundColor: white }], [today, { color: white }],
+    [hero, { borderBottomWidth: '2px', borderBottomStyle: 'solid', borderBottomColor: white }],
+    [panel, { backgroundColor: white }], [ghost, { color: 'rgb(245, 245, 245)' }],
+    [stack, { fontSize: '8px' }], [row, { fontSize: '8px', color: 'rgb(230, 230, 230)' }],
+  ]));
+  install();
+  const reply = (await inspect())!;
+  const ats = (spots: { at?: string }[]) => spots.map(spot => spot.at).sort();
+  expect(ats(reply.contrast)).toEqual(['App.tsx:2']);
+  expect(reply.lines).toEqual([]);
+  expect(ats(reply.targets)).toEqual(['App.tsx:4']);
+  expect(ats(reply.tiny)).toEqual(['App.tsx:6']);
+  sheet.remove();
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');
