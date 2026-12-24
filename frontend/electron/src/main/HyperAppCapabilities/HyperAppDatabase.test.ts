@@ -308,17 +308,16 @@ describe('through the capability host', () => {
     expect(sender.events.filter(event => event.type === 'dirty').at(-1)).toEqual({ type: 'dirty', appId, value: false });
   });
 
-  it('keeps changes another window saves while the app is being edited', async () => {
+  it('refuses saved changes from another window while the app is being edited, so Save app loses nothing', async () => {
     const editing = await open(), other = await open();
     await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Before' } }] });
     await call(editing, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Draft' } }] }, 'draft');
-    await call(other, 'db.schema', { table: 'clients', fields: { name: 'text', phone: 'text' } });
-    await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Meanwhile', phone: '555' } }] });
-    expect(await rows(editing, 'draft')).toEqual(['Before', 'Draft', 'Meanwhile']);
+    expect(await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Meanwhile' } }] })).toEqual({ error: 'appEditing' });
+    expect(await rows(other)).toEqual(['Before']);
     expect(await lifecycle('commit')).toEqual({ ok: true, value: true });
-    const saved = (await call(other, 'db.query', { table: 'clients', orderBy: 'name' })).rows;
-    expect(saved.map((row: { name: string }) => row.name)).toEqual(['Before', 'Draft', 'Meanwhile']);
-    expect(saved[2].phone).toBe('555');
+    expect(await rows(other)).toEqual(['Before', 'Draft']);
+    await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'After' } }] });
+    expect(await rows(other)).toEqual(['After', 'Before', 'Draft']);
   });
 
   it('gives a preview a throwaway copy that never reaches the draft or the saved app', async () => {

@@ -8,7 +8,8 @@ import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperA
  * SQLite database (`db.schema`, `db.query`, `db.write`). The numbers below repeat HYPER_APP_DB_LIMITS: this file
  * runs in the app frame and must not import the contract.
  */
-const OPS = 1000, CHUNK_CHARS = 8 * 1024 * 1024;
+/** A write request may carry 1,000 changes and 16 MiB; batches stay a little under the size. */
+const OPS = 1000, BATCH_BYTES = 15 * 1024 * 1024;
 const CHANGED = 'db.changed';
 
 export type HyperDbFieldType = 'text' | 'number' | 'date' | 'boolean' | 'list';
@@ -36,6 +37,7 @@ const STRINGS = {
     rowTooLarge: 'This record is too large to save. Keep it under 64 KB.',
     badValue: 'A value does not fit its field, for example text in a number field.',
     mistake: 'This app made a mistake with its records, so nothing was changed.',
+    appEditing: 'This app is being edited in another window. Save or cancel the changes there first.',
   },
   he: {
     loadFailed: 'לא ניתן לטעון את הרשומות.', saveFailed: 'לא ניתן לשמור את השינוי.',
@@ -43,6 +45,7 @@ const STRINGS = {
     rowTooLarge: 'הרשומה גדולה מדי לשמירה. הגודל המרבי הוא 64KB.',
     badValue: 'ערך מסוים לא מתאים לשדה שלו, למשל טקסט בשדה של מספר.',
     mistake: 'האפליקציה טעתה בטיפול ברשומות, ולכן שום דבר לא השתנה.',
+    appEditing: 'האפליקציה נערכת בחלון אחר. צריך לשמור או לבטל את השינויים שם קודם.',
   },
 } as const;
 const text = (key: keyof typeof STRINGS.en) => STRINGS[hyperHebrew() ? 'he' : 'en'][key];
@@ -84,7 +87,7 @@ function report(error: unknown, table: string, writing: boolean) {
   const key = `${code}|${writing}`;
   if ((shown.get(key) ?? 0) > Date.now()) return;
   shown.set(key, Date.now() + 4000);
-  if (code === 'dbFull' || code === 'rowTooLarge' || code === 'badValue') hyperToast(text(code), { tone: 'danger' });
+  if (code === 'dbFull' || code === 'rowTooLarge' || code === 'badValue' || code === 'appEditing') hyperToast(text(code), { tone: 'danger' });
   else if (mistake) hyperToast(text('mistake'), { tone: 'danger' });
   else if (!hyperInvokeToast(error)) hyperToast(text(writing ? 'saveFailed' : 'loadFailed'), { tone: 'danger' });
 }
@@ -117,6 +120,9 @@ function subscribe(table: string, listener: () => void) {
 
 /* ------------------------------------------------------------------ schema and writes */
 
+/** Function updates waiting per `table\0id`, shared by every hook, so each one reads what the last one stored. */
+const turns = new Map<string, Promise<unknown>>();
+
 /** Declared tables: `table\0fields` -> the schema call (and its seed). */
 const schemas = new Map<string, Promise<void>>();
 function ensure(table: string, fields: Record<string, unknown>, seed?: unknown[]): Promise<void> {
@@ -141,11 +147,12 @@ const newId = () => {
 const withId = (row: Record<string, unknown>) => (row.id === undefined || row.id === null ? { ...row, id: newId() } : row);
 
 /**
- * Writes changes in batches of at most 1,000 and about 8 MB, and returns the added ids. All or nothing: when a later
- * batch is refused, the rows the earlier batches added are removed again.
+ * Writes changes in batches that fit one request (1,000 changes, 15 MB); each batch is all or nothing. A refused
+ * batch stops the rest, and its error carries the ids the earlier batches added (`written`).
  */
 async function writeRows(table: string, ops: Record<string, unknown>[]): Promise<string[]> {
   const ids: string[] = [];
+  const encoder = new TextEncoder();
   let batch: Record<string, unknown>[] = [], size = 0;
   const flush = async () => {
     if (!batch.length) return;
@@ -155,16 +162,13 @@ async function writeRows(table: string, ops: Record<string, unknown>[]): Promise
   };
   try {
     for (const op of ops) {
-      const length = JSON.stringify(op).length;
-      if (batch.length >= OPS || (batch.length && size + length > CHUNK_CHARS)) await flush();
+      const length = encoder.encode(JSON.stringify(op)).length + 1;
+      if (batch.length >= OPS || (batch.length && size + length > BATCH_BYTES)) await flush();
       batch.push(op); size += length;
     }
     await flush();
   } catch (error) {
-    for (let at = 0; at < ids.length; at += OPS) {
-      await call('db.write', { table, ops: ids.slice(at, at + OPS).map(id => ({ op: 'remove', id })) }).catch(() => {});
-    }
-    throw error;
+    throw Object.assign(error instanceof Error ? error : coded('failed'), { written: ids });
   } finally { changed(table); }
   return ids;
 }
@@ -220,7 +224,11 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
       try {
         await ensure(table, declaredFields, latest.current.seed);
         return await writeRows(table, ops);
-      } catch (error) { report(error, table, true); return null; }
+      } catch (error) {
+        report(error, table, true);
+        const written = (error as { written?: string[] }).written;
+        return written?.length ? written : null;
+      }
     };
     const find = async (query?: HyperDbQuery) => {
       try {
@@ -230,8 +238,6 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
       } catch (error) { report(error, table, false); return { rows: [] as HyperDbRow<T>[], total: 0 }; }
     };
     const current = async (id: string) => (await find({ where: { id: String(id) }, limit: 1 })).rows[0];
-    /** Function patches run one after another, each on the stored row, so two quick increments make 2. */
-    let turn: Promise<unknown> = Promise.resolve();
     return {
       async add(row: Record<string, unknown>) {
         const item = withId(isRecord(row) ? row : { value: row });
@@ -244,9 +250,13 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
       },
       update(id: string, patch: unknown): Promise<boolean> {
         if (typeof patch !== 'function') return isRecord(patch) ? write([{ op: 'update', id: String(id), set: patch }]).then(ids => ids !== null) : Promise.resolve(false);
+        // Each runs on the stored row after the previous one, and not at all once Save app, Cancel or Delete data
+        // replaced the records it was meant for.
+        const scheduled = era, key = `${table}\u0000${String(id)}`;
         const run = async () => {
+          if (era !== scheduled) return false;
           const row = await current(id);
-          if (!row) return false;
+          if (!row || era !== scheduled) return false;
           let change: unknown;
           try { change = (patch as (row: HyperDbRow<T>) => unknown)(row); } catch (error) {
             const detail = `Database table "${table}": the function given to update() threw: ${error instanceof Error ? error.message : String(error)}`;
@@ -257,15 +267,17 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
           if (!isRecord(change)) return false;
           return (await write([{ op: 'update', id: String(id), set: change }])) !== null;
         };
-        const result = turn.then(run, run);
-        turn = result.catch(() => {});
+        const result = (turns.get(key) ?? Promise.resolve()).then(run, run);
+        const tail = result.catch(() => {});
+        turns.set(key, tail);
+        void tail.then(() => { if (turns.get(key) === tail) turns.delete(key); });
         return result;
       },
       async remove(id: string) {
-        const row = await current(id);
-        if ((await write([{ op: 'remove', id: String(id) }])) === null) return false;
         const offered = era;
-        if (row) hyperToast(hyperText('removed'), { undo: () => { if (era === offered) void write([{ op: 'add', row: { ...row } }]); } });
+        const row = await current(id);
+        if (era !== offered || (await write([{ op: 'remove', id: String(id) }])) === null) return false;
+        if (row && era === offered) hyperToast(hyperText('removed'), { undo: () => { if (era === offered) void write([{ op: 'add', row: { ...row } }]); } });
         return true;
       },
       async clear() { return (await write([{ op: 'clear' }])) !== null; },

@@ -132,7 +132,7 @@ it('reports a mistake in the app code to the checker and keeps the app running',
   expect(report().errors.filter(error => error.detail.includes('badValue'))).toEqual([]);
 });
 
-it('adds many rows all or nothing, runs function updates on the stored row, and never throws', async () => {
+it('adds many rows a batch at a time, runs function updates on the stored row, and never throws', async () => {
   const { useTable, report } = await sdk();
   let table!: HyperTable<{ name: string; count: number }>;
   function App() {
@@ -141,13 +141,16 @@ it('adds many rows all or nothing, runs function updates on the stored row, and 
   }
   act(() => root.render(<App />));
   await settle();
-  // 1,001 rows go in two writes; the second is refused, so the first is taken back.
+  // 1,001 rows go in two writes: the first is saved, the second is refused and the call says how many were saved.
   const rows = Array.from({ length: 1001 }, (_, index) => ({ name: `Row ${index}`, count: index === 1000 ? 'many' as unknown as number : index }));
   let ids: string[] | null = [];
   await act(async () => { ids = await table.addMany(rows); });
   await settle();
+  expect(ids).toHaveLength(1000);
+  expect(table.total).toBe(1000);
+  await act(async () => { ids = await table.addMany([{ name: 'Bad', count: 'none' as unknown as number }]); });
   expect(ids).toBeNull();
-  expect(table.total).toBe(0);
+  await act(async () => { await table.clear(); });
 
   let id: string | null = null;
   await act(async () => { id = await table.add({ name: 'Visits', count: 0 }); });
@@ -183,4 +186,33 @@ it('drops an offered Undo once the whole database changed (Save app, Cancel or D
   await settle();
   expect(table.total).toBe(0);
   expect(calls.filter(call => call.method === 'db.write' && call.args.ops.some((op: any) => op.op === 'add'))).toHaveLength(1);
+
+  // A remove or a function update still waiting when that happens does not run against the new records.
+  await act(async () => { id = await table.add({ name: 'Kept' }); });
+  let results: boolean[] = [];
+  await act(async () => {
+    const pending = [table.remove(id!), table.update(id!, () => ({ name: 'Changed' })), table.update(id!, () => ({ name: 'Changed' }))];
+    for (const listener of listeners.get('db.changed') ?? []) listener({ table: null });
+    results = await Promise.all(pending);
+  });
+  await settle();
+  expect(results).toEqual([false, false, false]);
+  expect(table.rows.map(row => row.name)).toEqual(['Kept']);
+});
+
+it('runs function updates from different hooks on the same row one after another', async () => {
+  const { useTable } = await sdk();
+  let first!: HyperTable<{ count: number }>, second!: HyperTable<{ count: number }>;
+  function App() {
+    first = useTable('counters', { fields: { count: 'number' } });
+    second = useTable('counters', { fields: { count: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let id: string | null = null;
+  await act(async () => { id = await first.add({ count: 0 }); });
+  await act(async () => { await Promise.all([first.update(id!, row => ({ count: row.count + 1 })), second.update(id!, row => ({ count: row.count + 1 }))]); });
+  await settle();
+  expect(first.rows[0].count).toBe(2);
 });

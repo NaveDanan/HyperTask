@@ -577,33 +577,15 @@ export type HyperDbRequest =
   | { op: 'removeUnder'; dir: string }
   | { op: 'closeAll' };
 
-/** New rows get their id and createdAt here, so the same row can be written to two files. */
-function settled(args: any, now: number) {
-  if (!args || typeof args !== 'object' || !Array.isArray(args.ops)) return args;
-  return {
-    ...args,
-    ops: args.ops.map((op: any) => (op && op.op === 'add' && op.row && typeof op.row === 'object' && !Array.isArray(op.row)
-      ? { ...op, row: { ...op.row, id: op.row.id ?? randomUUID(), createdAt: op.row.createdAt ?? now } }
-      : op)),
-  };
-}
-
 export function hyperDbHandle(engine: HyperAppDatabaseEngine, request: HyperDbRequest): unknown {
   switch (request.op) {
+    case 'schema': return engine.schema(request.target, request.args);
     case 'query': return engine.query(request.target, request.args);
-    case 'schema':
-    case 'write': {
-      // Another window may change the saved records while this app is being edited. Those changes go to the draft
-      // copy too, because Save app moves the draft copy over the saved file.
-      const { target } = request, both = target.mode === 'saved' && fs.existsSync(target.draft);
-      const args = both && request.op === 'write' ? settled(request.args, Date.now()) : request.args;
-      const run = (where: HyperDbTarget) => (request.op === 'write' ? engine.write(where, args) : engine.schema(where, args));
-      const result = run(target);
-      if (both) {
-        try { run({ ...target, mode: 'draft' }); } catch { /* the draft keeps its own state (for example when it is full) */ }
-      }
-      return result;
-    }
+    case 'write':
+      // Save app moves the draft copy over the saved file, so a saved change made meanwhile (in another window of
+      // the app) would be lost: refuse it until the edit is saved or cancelled.
+      if (request.target.mode === 'saved' && fs.existsSync(request.target.draft)) fail('appEditing');
+      return engine.write(request.target, request.args);
     case 'swap': return engine.swap(request.from, request.to);
     case 'remove': engine.remove(request.file); return true;
     case 'info': return engine.info(request.file);
