@@ -109,6 +109,13 @@ describe('saved files', () => {
     expect((await lib.restore(S, a.id, unlimited)).name).toBe('a.txt');
   });
 
+  it('counts the draft that Save app will apply when the saved files grow', async () => {
+    const lib = library();
+    await lib.put(D, { name: 'd.txt', data: await upload('123456') }, { quota: 10, others: 0 }, draft);
+    await expect(lib.put(S, { name: 's.txt', data: await upload('12345') }, { quota: 10, others: 0 }, draft)).rejects.toMatchObject({ code: 'filesFull' });
+    await lib.put(S, { name: 's.txt', data: await upload('1234') }, { quota: 10, others: 0 }, draft);
+  });
+
   it('never replaces a damaged index with an empty one', async () => {
     const lib = library();
     await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
@@ -176,6 +183,8 @@ describe('drafts', () => {
     await fsp.rename(path.join(draft, 'blobs', blob), path.join(saved, 'blobs', blob));
     // Meanwhile the draft still reads it, and a restart's sweep of the saved blobs keeps it.
     expect(await read(lib, D, added.id)).toBe('a');
+    await lib.delete(D, added.id, draft);
+    await lib.restore(D, added.id, unlimited, draft);
     await library().put(S, { name: 'b.txt', data: await upload('b') }, unlimited, draft);
     await lib.commit(saved, draft);
     expect(await read(lib, S, added.id)).toBe('a');
@@ -230,6 +239,11 @@ describe('previews', () => {
     expect(await names(lib, S)).toEqual(['a.txt']);
     await expect(lib.put(P, { name: 'q.txt', data: await upload('12345') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
     expect(await blobs(preview)).toBe(1);
+    // Undo counts against the preview's limit too.
+    const [p] = await lib.list(P);
+    await lib.delete(P, p.id);
+    await lib.put(P, { name: 'q.txt', data: await upload('123456') }, unlimited);
+    await expect(lib.restore(P, p.id, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
   });
 });
 

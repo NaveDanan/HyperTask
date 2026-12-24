@@ -112,6 +112,26 @@ export class HyperAppLibrary {
   private writeIndex = (saved: string, index: Index) => hyperAppWriteJson(path.join(saved, 'index.json'), index);
   private writeOverlay = (overlay: string, value: Overlay) => hyperAppWriteJson(path.join(overlay, 'overlay.json'), value);
   private blobPath = (place: HyperAppLibraryPlace, entry: Entry) => path.join(entry.staged ? place.overlay! : place.saved, 'blobs', entry.blob);
+  /** Where an entry's bytes are now: a Save app that failed may have moved a staged blob to the saved folder already. */
+  private bytesAt(place: HyperAppLibraryPlace, entry: Entry) {
+    const file = this.blobPath(place, entry);
+    if (existsSync(file)) return file;
+    const moved = path.join(place.saved, 'blobs', entry.blob);
+    return entry.staged && existsSync(moved) ? moved : undefined;
+  }
+
+  /**
+   * Refuses a file of `size` (replacing `old`) that would not fit. A saved write also counts the draft's view, which
+   * Save app applies on top; a preview also has its own limit for the bytes it holds.
+   */
+  private async fit(place: HyperAppLibraryPlace, files: readonly Entry[], overlay: Overlay | undefined, limits: HyperAppLibraryLimits, size: number, old?: Entry, draft?: string, staged = true) {
+    const over = (list: readonly Entry[]) => (!old && list.length >= this.limits.count)
+      || limits.others + sum(list) - (list.find(file => file.id === old?.id)?.size ?? 0) + size > limits.quota;
+    if (over(files)) throw new HyperAppError('filesFull');
+    if (!place.overlay && draft && existsSync(draft) && over((await this.view({ saved: place.saved, overlay: draft }).catch(() => undefined))?.files ?? [])) throw new HyperAppError('filesFull');
+    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== old?.id)) : 0;
+    if (place.preview && staged && held + size > this.limits.preview) throw new HyperAppError('filesFull');
+  }
 
   /** The files a place shows: the saved ones, changed by its overlay. */
   private async view(place: HyperAppLibraryPlace) {
@@ -136,7 +156,9 @@ export class HyperAppLibrary {
     if (expired.length) index.trash = index.trash.filter(file => file.deletedAt >= cutoff);
     if (expired.length || sweep) {
       // Blobs the draft still uses must stay.
-      const draftOverlay = !draft ? undefined : draft === place.overlay ? overlay : await this.readOverlay(draft).catch(() => undefined);
+      const draftOverlay = !draft ? undefined : draft === place.overlay ? overlay : await this.readOverlay(draft).catch(() => null);
+      // Without knowing what the draft uses, remove nothing (the next write tries again).
+      if (draftOverlay === null) return;
       // Staged ones too: a Save app that failed after moving them left them here for its retry.
       const refs = (other?: Overlay) => [...Object.values(other?.files ?? {}), ...(other?.trash ?? [])].filter((file): file is Entry => !!file);
       const keep = new Set([...index.files, ...index.trash, ...refs(draftOverlay)].map(file => file.blob));
@@ -192,10 +214,8 @@ export class HyperAppLibrary {
   async get(place: HyperAppLibraryPlace, id: string): Promise<HyperAppBytes> {
     const entry = (await this.view(place)).files.find(file => file.id === id);
     if (!entry) throw new HyperAppError('notFound');
-    let file = this.blobPath(place, entry);
-    // A Save app that failed may have moved a staged blob to the saved folder already.
-    if (!existsSync(file) && entry.staged) file = path.join(place.saved, 'blobs', entry.blob);
-    if (!existsSync(file)) throw new HyperAppError('notFound');
+    const file = this.bytesAt(place, entry);
+    if (!file) throw new HyperAppError('notFound');
     return new HyperAppBytes(file, entry.size, entry.type);
   }
 
@@ -205,9 +225,7 @@ export class HyperAppLibrary {
       const old = input.replaceId ? files.find(file => file.id === input.replaceId) : undefined;
       if (input.replaceId && !old) throw new HyperAppError('notFound');
       if (input.data.size > this.limits.file) throw new HyperAppError('fileTooLarge');
-      if (!old && files.length >= this.limits.count) throw new HyperAppError('filesFull');
-      if (limits.others + sum(files) - (old?.size ?? 0) + input.data.size > limits.quota) throw new HyperAppError('filesFull');
-      if (place.preview && sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged)) + input.data.size > this.limits.preview) throw new HyperAppError('filesFull');
+      await this.fit(place, files, overlay, limits, input.data.size, old, draft);
       const name = hyperAppFreeName(files, input.name ?? old!.name, old?.id), now = this.now();
       const entry: Entry = {
         id: old?.id ?? randomUUID(), name, type: hyperAppFileType(name, input.data.type), size: input.data.size,
@@ -270,9 +288,9 @@ export class HyperAppLibrary {
       const at = trash.findLastIndex(file => file.id === id);
       if (at < 0) throw new HyperAppError('notFound');
       // Undo counts like adding the file again.
-      if (files.length >= this.limits.count || limits.others + sum(files) + trash[at].size > limits.quota) throw new HyperAppError('filesFull');
+      await this.fit(place, files, overlay, limits, trash[at].size, undefined, draft, !!trash[at].staged);
       const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
-      if (!existsSync(this.blobPath(place, entry))) throw new HyperAppError('notFound');
+      if (!this.bytesAt(place, entry)) throw new HyperAppError('notFound');
       const back: Entry = { ...entry, name: hyperAppFreeName(files, entry.name, id) };
       if (overlay) {
         const saved = index.files.find(file => file.id === id);
