@@ -13,8 +13,10 @@
     .ha-cap-text strong { font-size: 15px; font-weight: 650 }
     .ha-cap-text p { color: var(--foreground); font-size: 13px }
     .ha-cap-warning { color: var(--destructive) !important; font-weight: 550 }
-    dl { display: grid; gap: 2px; margin: 4px 0 0 }
-    dl div { display: flex; gap: 8px } dt { color: var(--muted-foreground) } dd { margin: 0; font-weight: 550; overflow-wrap: anywhere }
+    /* Long rows (for example every line an app asks to write) scroll inside the card, so the warning after them and
+       the app below keep their place, and line breaks in a value show as they are. */
+    dl { display: grid; gap: 2px; margin: 4px 0 0; max-block-size: min(40vh, 320px); overflow-y: auto; overscroll-behavior: contain }
+    dl div { display: flex; gap: 8px } dt { color: var(--muted-foreground); flex-shrink: 0 } dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; white-space: pre-wrap }
   }
   .ha-cap-ask:dir(rtl) { box-shadow: inset -4px 0 0 var(--ink) }
   .ha-cap-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end }
