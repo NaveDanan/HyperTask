@@ -42,6 +42,11 @@ it('stops and says nothing changed when the person refuses, and never throws', a
   expect(await updateTask('../x', { status: 'Done' })).toBe(false);
   expect(await updateTask('v:r', {})).toBe(false);
   expect(invoke).toHaveBeenCalledTimes(2);
+  // A card closed without an answer says nothing: the person closed it.
+  invoke.mockReset().mockRejectedValue(refusal('dismissed'));
+  const before = toasts().length;
+  expect(await addEvents([{ title: 'E', start: '2027-01-04T09:00:00Z' }])).toBe(0);
+  expect(toasts()).toHaveLength(before);
 });
 
 it('says when a write was only simulated while editing', async () => {
@@ -161,4 +166,10 @@ it('is blocked, with no message, when the person did not allow reading', async (
   expect(probe.value).toMatchObject({ items: [], blocked: true });
   expect(toasts()).toEqual([]);
   await probe.unmount();
+  invoke.mockRejectedValue(refusal('dismissed'));
+  const closed = await mount(() => useHyperTasks());
+  await act(async () => { await vi.waitFor(() => expect(closed.value.ready).toBe(true)); });
+  expect(closed.value).toMatchObject({ items: [], blocked: true });
+  expect(toasts()).toEqual([]);
+  await closed.unmount();
 });

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperHebrew } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn, hyperQuietCode } from './HyperAppInvoke';
 
 /**
  * SDK of the data capability (docs/HYPER_CAPABILITIES.md): the person's HyperTask tasks, events, projects and
@@ -31,7 +31,8 @@ const STRINGS = {
 const text = (key: keyof typeof STRINGS.en, count?: number) => STRINGS[hyperHebrew() ? 'he' : 'en'][key].replace('{count}', String(count ?? ''));
 function failure(error: unknown, fallback: 'readFailed' | 'writeFailed') {
   const code = hyperErrorCode(error);
-  if (code === 'cancelled') return;
+  // Cancelled, or the card closed without an answer: the person knows, so nothing is said.
+  if (hyperQuietCode(code)) return;
   if (code === 'unavailable') hyperToast(text('unavailable'));
   else if (code === 'denied' && fallback === 'writeFailed') hyperToast(text('notChanged'));
   else if (code === 'failed' || !hyperInvokeToast(error)) hyperToast(text(fallback), { tone: 'danger' });
@@ -103,7 +104,8 @@ function useHyperData<T>(kind: Kind, args: Record<string, unknown>): HyperDataSt
         if (!controller.signal.aborted) setState({ for: id, items: items.slice(0, MAX_ITEMS), ready: true, blocked: false });
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (hyperErrorCode(error) === 'denied') { setState({ for: id, items: [], ready: true, blocked: true }); return; }
+        // Refused, or the card closed without an answer (reload asks again): the app shows that it has no access.
+        if (hyperErrorCode(error) === 'denied' || hyperErrorCode(error) === 'dismissed') { setState({ for: id, items: [], ready: true, blocked: true }); return; }
         setState(previous => ({ ...(previous.for === id ? previous : EMPTY), for: id, ready: true }));
         failure(error, 'readFailed');
       }
@@ -158,7 +160,7 @@ async function write(changes: Record<string, unknown>[], skipped: number): Promi
       // A refusal or a failure stops the remaining batches: the person answered for this write. When earlier batches
       // were made, the message says what was left out rather than that nothing changed.
       if (!applied) failure(error, 'writeFailed');
-      else if (hyperErrorCode(error) !== 'cancelled') hyperToast(text('partial', failed + changes.length - start), { tone: 'danger' });
+      else if (!hyperQuietCode(hyperErrorCode(error))) hyperToast(text('partial', failed + changes.length - start), { tone: 'danger' });
       if (unconfirmed) hyperToast(text('unconfirmed', unconfirmed), { tone: 'danger' });
       return applied;
     }
