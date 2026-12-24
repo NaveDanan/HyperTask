@@ -6,7 +6,7 @@ Its Excel, Word and PDF reading uses packages HyperTask already shipped before t
 | Component | Version | Licence | Use |
 | --- | --- | --- | --- |
 | pdf-lib | 1.17.1 | MIT | Makes and edits PDF files (fill forms, merge, write text and pictures). |
-| @pdf-lib/fontkit | 1.1.1 | MIT; its dist files also contain the code listed under [Code inside @pdf-lib/fontkit](#code-inside-pdf-libfontkit-111) (MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, HarfBuzz Old MIT, Unicode License V3) | Embeds the Heebo font in edited PDFs. The package ships no licence file; its package.json declares MIT, with Andrew Dillon as author and Devon Govett as contributor. |
+| @pdf-lib/fontkit | 1.1.1 | MIT; its dist files also contain the code listed under [Code inside @pdf-lib/fontkit](#code-inside-pdf-libfontkit-111) (MIT, Zlib, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, HarfBuzz Old MIT, Unicode License V3) | Embeds the Heebo font in edited PDFs. The package ships no licence file; its package.json declares MIT, with Andrew Dillon as author and Devon Govett as contributor. |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | Used by pdf-lib. |
 | @pdf-lib/upng | 1.0.1 | MIT | Used by pdf-lib. |
 | pako | 1.0.11 | MIT AND Zlib | Used by pdf-lib and @pdf-lib/fontkit. |
