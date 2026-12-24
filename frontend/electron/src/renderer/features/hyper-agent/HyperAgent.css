@@ -62,6 +62,17 @@
   font-weight: 400;
 }
 
+.hyper-agent-plan__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hyper-agent-plan__failed,
+.hyper-agent-plan p.hyper-agent-plan__outcome {
+  color: var(--destructive);
+}
+
 .hyper-agent-plan p {
   margin-block: 6px 0;
   color: var(--muted-foreground);

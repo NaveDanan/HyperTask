@@ -15,6 +15,32 @@ import { classifyHyperAgentError } from './HyperAgentRetry';
 import { HyperAgentTokenMeter, resolveHyperAgentWindow } from './HyperAgentTokens';
 import { compactHyperAgentRun } from './HyperAgentCompaction';
 
+const OPEN_PLAN_NOTICE = 'Your plan still has open steps';
+
+/**
+ * The answer held back by the open-plan notice reaches the owner when the model only updated the plan after it.
+ * After any other work the model was told to answer again in full, so its final stands alone.
+ */
+function withHeldDraft(items: readonly HyperAgentMessage[], final: string): string {
+  let draft: string | undefined;
+  for (let i = items.length - 2; i >= 0; i--) {
+    const message = items[i]!;
+    if (message.role === 'tool') continue;
+    if (message.role === 'assistant' && message.tool_calls?.length && message.tool_calls.every(call => call.function.name === 'update_plan')) continue;
+    // An empty reply that was retried, and other host notices (such as a budget warning), are not work.
+    if (message.role === 'assistant' && !message.tool_calls?.length && !message.content?.trim()) continue;
+    if (message.role === 'user' && message.content.includes(OPEN_PLAN_NOTICE)) {
+      const held = items[i - 1];
+      if (held?.role === 'assistant' && !held.tool_calls?.length) draft = held.content?.trim() || undefined;
+    } else if (message.role === 'user' && message.content.startsWith('<system-update>')) continue;
+    break;
+  }
+  const answer = final.trim();
+  if (!draft || answer.includes(draft)) return final;
+  if (!answer || draft.includes(answer)) return draft;
+  return draft + '\n\n' + answer;
+}
+
 /** A checkpoint-driven loop shared by goal profiles; tools and approval policy stay with the profile. */
 export async function runHyperAgent<C>(input: {
   profile: HyperAgentProfile<C>; ctx: C; scope: HyperAgentScope; checkpoint: HyperAgentCheckpoint;
@@ -89,7 +115,10 @@ export async function runHyperAgent<C>(input: {
           });
           guards.afterTools(pending, outputs, profile.stateToken(ctx));
           if (pending.some(call => call.function.name !== 'update_plan')) state.toolSteps = (state.toolSteps ?? 0) + 1;
-          if ((state.toolSteps ?? 0) >= 3 && !state.workPlan && !state.planReminder) {
+          // After a batch where every call failed the model is deciding whether to report the failure; a plan nudge
+          // there pushed another attempt at the same call.
+          const allFailed = outputs.every(m => m.role === 'tool' && hyperAgentFailedOutput(m.content));
+          if ((state.toolSteps ?? 0) >= 3 && !state.workPlan && !state.planReminder && !allFailed) {
             state.planReminder = true; queue('plan-reminder', 'This task has several steps. Call update_plan with your plan in your next step, together with the work you do next.');
           }
           if (phase) {
@@ -122,11 +151,12 @@ export async function runHyperAgent<C>(input: {
         const open = state.workPlan?.plan.filter(item => ['pending', 'in_progress'].includes(item.status));
         if (open?.length && !state.openPlanNoticed && state.stopBlocks < budget.stopBlocks) {
           state.openPlanNoticed = true; state.stopBlocks++;
-          queue('open-plan', 'Your plan still has open steps: ' + open.map(item => item.step).join('; ') + '. Finish them, or cancel them with a reason, before your final answer.');
+          queue('open-plan', OPEN_PLAN_NOTICE + ': ' + open.map(item => item.step).join('; ') + '. Your last message was not shown to the owner. Finish the steps, or cancel them with a reason, before your final answer.'
+            + (profile.id === 'hyper-apps' ? '' : ' If you only update the plan, the host shows that message together with your final answer, so do not repeat it. If you do more work, give your full answer again at the end.'));
           await checkpoint.setState(state); return true;
         }
         const stop = await profile.onStop(ctx, state, last.content ?? '');
-        if (stop.accept) { finish({ kind: 'final', text: last.content ?? '' }); return; }
+        if (stop.accept) { finish({ kind: 'final', text: withHeldDraft(items, last.content ?? '') }); return; }
         if (state.stopBlocks >= budget.stopBlocks) { finish({ kind: 'failed', error: profile.report(ctx, state) }); return; }
         state.stopBlocks++; state.injections.push(stop.update); await checkpoint.setState(state); return true;
       }
