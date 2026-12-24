@@ -92,7 +92,7 @@ describe('PDF SDK', () => {
   it('prints a copy of the element: pictures inlined, form values as text, hidden parts left out, light theme, ancestors kept', async () => {
     document.documentElement.setAttribute('data-theme', 'dark');
     document.documentElement.setAttribute('dir', 'rtl');
-    document.head.innerHTML = '<style>.card{color:red}</style>';
+    document.head.innerHTML = '<style>.card{color:red}.private{visibility:hidden}</style>';
     // The frame cannot fetch (connect-src 'none'): a blob: picture comes from the app's own object URLs.
     const urls = new AbortController();
     installObjectUrlRegistry(urls.signal);
@@ -100,7 +100,8 @@ describe('PDF SDK', () => {
     document.body.innerHTML = '<div id="hyper-root"><main class="shell"><section class="card" id="report"><h1>דוח</h1><canvas></canvas>'
       + '<img src="' + picture + '" srcset="a.png 2x"><img src="https://remote.example/a.png"><input value="דנה"><input type="checkbox" checked>'
       + '<select><option>Basic</option><option selected>Pro</option></select><textarea>line</textarea><button data-print="hidden">Print</button>'
-      + '<input hidden value="secret one"><textarea style="display:none">secret two</textarea></section></main></div>';
+      + '<input hidden value="secret one"><textarea style="display:none">secret two</textarea>'
+      + '<input class="private" value="secret three"><select style="opacity:0"><option>secret four</option></select></section></main></div>';
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Q0FO');
     const fetched: string[] = [];
     vi.stubGlobal('fetch', async (url: URL) => { fetched.push(String(url)); throw new TypeError('Refused to connect'); });

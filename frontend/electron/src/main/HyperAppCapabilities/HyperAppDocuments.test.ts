@@ -492,6 +492,61 @@ describe('PDF', () => {
     expect(text).toContain('*******');
   });
 
+  it('flattens a field on a layer that is off, or in an empty box, without showing it', async () => {
+    const { PDFDocument, PDFName, PDFHexString } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    const form = doc.getForm();
+    const field = (name: string, y: number) => { const made = form.createTextField(name); made.addToPage(page, { x: 50, y, width: 300, height: 24 }); made.setText(name + ' text'); return made.acroField.getWidgets()[0]!; };
+    const off = field('Layer off', 700), on = field('Layer on', 650), empty = field('Empty box', 600);
+    form.updateFieldAppearances();
+    const layer = (name: string) => doc.context.register(doc.context.obj({ Type: 'OCG', Name: PDFHexString.fromText(name) }));
+    const hiddenLayer = layer('Private'), shownLayer = layer('Public');
+    doc.catalog.set(PDFName.of('OCProperties'), doc.context.obj({ OCGs: [hiddenLayer, shownLayer], D: { OFF: [hiddenLayer] } }));
+    off.dict.set(PDFName.of('OC'), hiddenLayer);
+    on.dict.set(PDFName.of('OC'), shownLayer);
+    empty.dict.set(PDFName.of('Rect'), doc.context.obj([50, 600, 50, 600]));
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'layers.pdf')], flatten: true, output: out, fonts });
+    const text = (await ok<Opened>({ op: 'openPdf', input: out })).pages[0]!.text;
+    expect(text).not.toContain('Layer off text');
+    expect(text).not.toContain('Empty box text');
+    expect(text).toContain('Layer on text');
+  });
+
+  it('fills a hidden field without drawing on a field that shared its look', async () => {
+    const { PDFDocument, PDFName, AnnotationFlags } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    const form = doc.getForm();
+    const hidden = form.createTextField('Hidden'), shown = form.createTextField('Shown');
+    hidden.addToPage(page, { x: 50, y: 700, width: 300, height: 24 });
+    shown.addToPage(page, { x: 50, y: 650, width: 300, height: 24 });
+    form.updateFieldAppearances();
+    const [secret, visible] = [hidden, shown].map(made => made.acroField.getWidgets()[0]!);
+    secret!.setFlagTo(AnnotationFlags.Hidden, true);
+    const looks = doc.context.register(visible!.dict.lookup(PDFName.of('AP'))!);
+    for (const widget of [secret!, visible!]) widget.dict.set(PDFName.of('AP'), looks);
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'shared-look.pdf')], values: { Hidden: 'SECRET' }, output: out, fonts });
+    expect(await drawn(out)).not.toContain('SECRET');
+  });
+
+  it('writes an overlay only on its page when pages share their drawing', async () => {
+    const { PDFDocument, PDFName } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const pages = [doc.addPage([595, 842]), doc.addPage([595, 842])];
+    const contents = doc.context.register(doc.context.obj([doc.context.register(doc.context.stream('q Q'))]));
+    const resources = doc.context.register(doc.context.obj({}));
+    for (const page of pages) { page.node.set(PDFName.of('Contents'), contents); page.node.set(PDFName.of('Resources'), resources); }
+    const source = file(await doc.save(), 'shared-drawing.pdf');
+    for (const picked of [undefined, [{ source: 0, page: 0 }, { source: 0, page: 1 }]]) {
+      const out = output();
+      await ok({ op: 'editPdf', sources: [source], pages: picked, overlays: [{ page: 0, x: 50, y: 50, text: 'ONLY ON FIRST' }], output: out, fonts });
+      expect((await ok<Opened>({ op: 'openPdf', input: out })).pages.map(page => page.text.includes('ONLY ON FIRST'))).toEqual([true, false]);
+    }
+  });
+
   it('copies the fonts and pictures pages share once when pages are reordered', async () => {
     const { PDFDocument } = await import('pdf-lib');
     const { default: fontkit } = await import('@pdf-lib/fontkit');

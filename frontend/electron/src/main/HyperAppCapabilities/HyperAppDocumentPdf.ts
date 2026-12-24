@@ -195,7 +195,7 @@ const hex = (color: string | undefined) => {
 export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   const lib = await import('pdf-lib');
   const { default: fontkit } = await import('@pdf-lib/fontkit') as unknown as { default: unknown };
-  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFBool, PDFName, PDFHexString, AnnotationFlags, TextAlignment, degrees, rgb } = lib;
+  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFBool, PDFName, PDFHexString, PDFRef, PDFArray, PDFDict, AnnotationFlags, TextAlignment, degrees, rgb } = lib;
   const display = await visualOrder();
   const docs: PdfDocument[] = [];
   for (const source of job.sources) {
@@ -246,6 +246,25 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     const { width, height } = widget.getRectangle();
     widget.setNormalAppearance(doc.context.register(doc.context.formXObject([], { BBox: [0, 0, width, height] })) as never);
   };
+  // Each field's widgets get their own looks, so drawing or blanking one never changes a field that shared them.
+  const AP = PDFName.of('AP');
+  const ownLooks = (doc: PdfDocument) => {
+    for (const field of doc.getForm().getFields()) for (const widget of field.acroField.getWidgets()) {
+      const looks = widget.dict.get(AP);
+      if (looks instanceof PDFRef) { const shared = doc.context.lookup(looks); if (shared instanceof PDFDict) widget.dict.set(AP, shared.clone(doc.context)); }
+    }
+  };
+  // Whether a widget's layer (optional content) is shown when the PDF opens. A widget on anything other than a plain
+  // layer (a combination of layers) is taken as not shown: flattening must never show what was hidden.
+  const layerShown = (doc: PdfDocument, widget: { dict: { get(key: unknown): unknown } }) => {
+    const oc = widget.dict.get(PDFName.of('OC'));
+    if (!oc) return true;
+    const group = doc.context.lookup(oc as never);
+    if (!(group instanceof PDFDict) || group.get(PDFName.of('Type')) !== PDFName.of('OCG')) return false;
+    const config = doc.catalog.lookupMaybe(PDFName.of('OCProperties'), PDFDict)?.lookupMaybe(PDFName.of('D'), PDFDict);
+    const listed = (key: string) => (config?.lookupMaybe(PDFName.of(key), PDFArray)?.asArray() ?? []).some(entry => doc.context.lookup(entry) === group);
+    return config?.get(PDFName.of('BaseState')) === PDFName.of('OFF') ? listed('ON') : !listed('OFF');
+  };
 
   // Fields become plain drawing. A field without a look gets one first (so its value is kept), and so does a filled
   // field of a form that asks readers to draw its fields; one that cannot be drawn (an empty signature box) gets an
@@ -255,6 +274,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     const need = form.acroForm.dict.lookup(PDFName.of('NeedAppearances'));
     const redraw = need instanceof PDFBool && need.asBoolean();
     try {
+      ownLooks(doc);
       for (const field of form.getFields()) {
         const drawn = () => field.acroField.getWidgets().every(widget => !!widget.getAppearances());
         const typed = field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList;
@@ -270,8 +290,12 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
           } catch { failed = true; }
         }
         // A hidden field stays hidden; a field that could not be drawn as it now is shows nothing, never an old look.
+        // Flattening draws a look at its own size and without its layer, so one in an empty box or on a layer that is
+        // off would appear: it shows nothing too.
         for (const widget of field.acroField.getWidgets()) {
-          if (failed || !widget.getAppearances() || widget.hasFlag(AnnotationFlags.Hidden) || widget.hasFlag(AnnotationFlags.NoView)) blank(doc, widget as never);
+          const { width, height } = widget.getRectangle();
+          if (failed || !widget.getAppearances() || widget.hasFlag(AnnotationFlags.Hidden) || widget.hasFlag(AnnotationFlags.NoView)
+            || width === 0 || height === 0 || !layerShown(doc, widget)) blank(doc, widget as never);
         }
       }
       form.flatten({ updateFieldAppearances: false });
@@ -282,6 +306,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   const filled = new Set<string>();
   for (const doc of docs) {
     const form = doc.getForm();
+    if (Object.keys(job.values ?? {}).length) ownLooks(doc);
     for (const [name, value] of Object.entries(job.values ?? {})) {
       const field = form.getFieldMaybe(name);
       if (!field) continue;
@@ -352,6 +377,10 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   for (const overlay of job.overlays ?? []) {
     const page = pages[overlay.page];
     if (!page) refuse('badRequest');
+    // Pages may share one list of drawings: this page gets its own list (the drawings in it stay shared), so what
+    // is drawn here stays on this page.
+    const contents = page!.node.get(PDFName.of('Contents'));
+    if (contents instanceof PDFRef) { const list = out.context.lookup(contents); if (list instanceof PDFArray) page!.node.set(PDFName.of('Contents'), list.clone(out.context)); }
     // A point measured on the page as shown (turned by its rotation) in the page's own coordinates; what is drawn
     // there is turned the same way, so it reads upright on the shown page.
     const crop = page!.getCropBox();

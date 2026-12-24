@@ -296,6 +296,9 @@ export async function hyperPrintPage(element: Element): Promise<string> {
     const style = getComputedStyle(original);
     // What is not shown is not printed (and a hidden field's value never becomes visible text).
     if (original.getAttribute('data-print') === 'hidden' || (original as HTMLElement).hidden || style.display === 'none') { clone.remove(); continue; }
+    // A field or canvas becomes a new element that its hiding styles no longer reach, so an unseen one is left out.
+    const swapped = original instanceof HTMLCanvasElement || original instanceof HTMLInputElement || original instanceof HTMLTextAreaElement || original instanceof HTMLSelectElement;
+    if (swapped && (style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) === 0)) { clone.remove(); continue; }
     if (/auto|scroll|hidden/.test(style.overflowY + style.overflowX) && (original.scrollHeight > original.clientHeight + 1 || original.scrollWidth > original.clientWidth + 1)) clone.setAttribute('data-hyper-print-open', '');
     if (original instanceof HTMLCanvasElement) {
       const img = document.createElement('img');
