@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import fsp from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -224,6 +225,32 @@ describe('database engine', () => {
     expect(reading).toBeLessThan(500);
     expect(writing).toBeLessThan(10_000);
     engine.closeAll();
+  });
+
+  it('saves only what a draft had committed when a crash left a write half done', () => {
+    const engine = new HyperAppDatabaseEngine({ ...HYPER_APP_DB_LIMITS });
+    engines.push(engine);
+    const working = path.join(dir, 'working', 'data.db'), draft = path.join(dir, 'draft', 'data.db'), saved = path.join(dir, 'app', 'data.db');
+    const target: HyperDbTarget = { mode: 'saved', saved: working, draft: path.join(dir, 'unused', 'data.db') };
+    engine.write(target, { table: 'notes', ops: Array.from({ length: 200 }, (_, n) => ({ op: 'add', row: { body: `kept ${n} ${'x'.repeat(500)}` } })) });
+    engine.closeAll();
+    // A write in progress: its pages already reached the file and its journal holds the old ones. Copying both now
+    // leaves exactly what a crash leaves behind.
+    const writer = new DatabaseSync(working);
+    writer.exec('PRAGMA cache_size = 1; BEGIN');
+    const table = (writer.prepare('SELECT id FROM hyper_tables').get() as { id: number }).id;
+    const column = (writer.prepare('SELECT id FROM hyper_fields').get() as { id: number }).id;
+    writer.exec(`UPDATE t${table} SET c${column} = 'half done'`);
+    mkdirSync(path.dirname(draft), { recursive: true });
+    copyFileSync(working, draft);
+    copyFileSync(`${working}-journal`, `${draft}-journal`);
+    writer.exec('ROLLBACK');
+    writer.close();
+    expect(engine.swap(draft, saved)).toBe(true);
+    const { rows, total } = engine.query({ mode: 'saved', saved, draft }, { table: 'notes', search: 'half done' }) as { rows: unknown[]; total: number };
+    expect(total).toBe(0);
+    expect(rows).toEqual([]);
+    expect((engine.query({ mode: 'saved', saved, draft }, { table: 'notes', limit: 0 }) as { total: number }).total).toBe(200);
   });
 
   it('works in app folders whose paths pass 260 characters', () => {

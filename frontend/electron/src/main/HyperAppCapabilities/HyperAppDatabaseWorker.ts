@@ -208,8 +208,10 @@ export class HyperAppDatabaseEngine {
   }
   /** Save app: the draft file replaces the saved one. False (and nothing changes) when there is no draft. */
   swap(draft: string, saved: string): boolean {
+    if (!fs.existsSync(draft)) { this.close(draft); this.close(saved); return false; }
+    // Opening the draft lets SQLite roll back a write a crash left half done (its journal would not follow the rename).
+    this.connect(draft);
     this.close(draft); this.close(saved);
-    if (!fs.existsSync(draft)) return false;
     // A journal left by a crash belongs to the file being replaced; with no open connection there is none otherwise.
     for (const item of HyperAppDatabaseEngine.files(saved).slice(1)) retry(() => fs.rmSync(item, { force: true }));
     fs.mkdirSync(path.dirname(saved), { recursive: true });
