@@ -561,7 +561,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           for (const s of node.specifiers ?? []) {
             // A type (export type { X }, or a name imported with `type`) is erased, so other files cannot use it as a value.
             const local = !node.source && t.isIdentifier(s.local) ? path.scope.getBinding(s.local.name) : undefined;
-            if (node.exportKind === 'type' || s.exportKind === 'type' || (local?.path.isImportSpecifier() && (local.path.node.importKind === 'type' || local.path.parent.importKind === 'type'))) continue;
+            if (node.exportKind === 'type' || s.exportKind === 'type' || (local && (local.path.isImportSpecifier() || local.path.isImportDefaultSpecifier() || local.path.isImportNamespaceSpecifier()) && (local.path.node.importKind === 'type' || local.path.parent.importKind === 'type'))) continue;
             const exported = s.exported.type === 'StringLiteral' ? s.exported.value : s.exported.name;
             if (exported === 'default') facts.hasDefault = true; else facts.exports.add(exported);
           }
@@ -610,7 +610,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // Babel keeps the require of `import type X = require('...')`; a type has nothing to load.
         if (node.importKind === 'type') { path.remove(); return; }
         protectedStrings.add(reference.expression);
-        checkSpecifier(reference.expression.value, lineAt(node), reference.expression);
+        const target = checkSpecifier(reference.expression.value, lineAt(node), reference.expression);
+        if (target && !ALLOWED.has(target) && !target.endsWith('.css')) facts.relative.push({ target, line: lineAt(node), names: [], specifier: reference.expression.value });
       },
       // The CommonJS module factory is a plain function in a classic script.
       AwaitExpression(path: Path) { if (!path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level await is not supported. Move it into a function, for example inside useEffect.'); },

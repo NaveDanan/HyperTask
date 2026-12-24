@@ -172,7 +172,8 @@ describe('hyperTheatreCompile', () => {
     // Loaded through a star re-export or require(), it counts as well.
     const books = "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n";
     for (const app of ["import { Stage } from 'hyper';\nimport { Books } from './parts/index';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n",
-      "import { Stage } from 'hyper';\nconst { Books } = require('./parts/Books');\nexport default function App() { return <Stage>{Books()}</Stage>; }\n"]) {
+      "import { Stage } from 'hyper';\nconst { Books } = require('./parts/Books');\nexport default function App() { return <Stage>{Books()}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nimport parts = require('./parts/Books');\nexport default function App() { return <Stage>{parts.Books()}</Stage>; }\n"]) {
       const result = await compile({ 'App.tsx': app, 'parts/index.ts': "export * from './Books';\n", 'parts/Books.tsx': books });
       expect(result.tableKeys).toEqual(['db:books']);
     }
@@ -198,10 +199,14 @@ describe('hyperTheatreCompile', () => {
     ]);
   });
 
-  it('does not offer a re-exported type to another file as a value', async () => {
+  it.each([
+    "import type { HyperFile as Kind } from 'hyper';",
+    "import type Kind from 'react';",
+    "import type * as Kind from 'react';",
+  ])('does not offer a re-exported type to another file as a value (%s)', async head => {
     const result = await compile({
-      'App.tsx': "import { Stage, Button } from 'hyper';\nimport { Kind } from './kinds';\nexport default function App() { return <Stage><Button onClick={() => Kind.name}>x</Button></Stage>; }\n",
-      'kinds.ts': "import type { HyperFile as Kind } from 'hyper';\nexport { Kind };\n",
+      'App.tsx': "import { Stage, Button } from 'hyper';\nimport { Kind } from './kinds';\nexport default function App() { return <Stage><Button onClick={() => String(Kind)}>x</Button></Stage>; }\n",
+      'kinds.ts': `${head}\nexport { Kind };\n`,
     });
     expect(errors(result)).toEqual(['export App.tsx:2']);
   });
