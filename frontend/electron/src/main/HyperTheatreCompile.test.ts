@@ -166,8 +166,16 @@ describe('hyperTheatreCompile', () => {
     // A table read counts only in a file the app loads.
     const unused = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nexport default function App() { return <Stage />; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
     expect(unused.tableKeys).toEqual([]);
+    expect(unused.keys).toEqual([]);
     const used = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nimport { Books } from './parts/Books';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
     expect(used.tableKeys).toEqual(['db:books']);
+    // Loaded through a star re-export or require(), it counts as well.
+    const books = "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n";
+    for (const app of ["import { Stage } from 'hyper';\nimport { Books } from './parts/index';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nconst { Books } = require('./parts/Books');\nexport default function App() { return <Stage>{Books()}</Stage>; }\n"]) {
+      const result = await compile({ 'App.tsx': app, 'parts/index.ts': "export * from './Books';\n", 'parts/Books.tsx': books });
+      expect(result.tableKeys).toEqual(['db:books']);
+    }
   });
 
   it('refuses a hyper type used as a value, and accepts it re-exported as a type', async () => {
@@ -188,6 +196,14 @@ describe('hyperTheatreCompile', () => {
       '<Input> takes no children. Pass that content through its props (see Input in the hyper module; value or defaultValue for its text), or put it next to <Input>.',
       '<Switch> takes no children. Pass that content through its props (see Switch in the hyper module; label for its text and checked for its state), or put it next to <Switch>.',
     ]);
+  });
+
+  it('does not offer a re-exported type to another file as a value', async () => {
+    const result = await compile({
+      'App.tsx': "import { Stage, Button } from 'hyper';\nimport { Kind } from './kinds';\nexport default function App() { return <Stage><Button onClick={() => Kind.name}>x</Button></Stage>; }\n",
+      'kinds.ts': "import type { HyperFile as Kind } from 'hyper';\nexport { Kind };\n",
+    });
+    expect(errors(result)).toEqual(['export App.tsx:2']);
   });
 
   it('erases a re-export of a name imported as a type', async () => {

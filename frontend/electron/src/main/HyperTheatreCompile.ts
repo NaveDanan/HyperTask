@@ -541,7 +541,10 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             const target = checkSpecifier(node.source.value, lineAt(node), node.source);
             // Icons are made on demand by name, so a star re-export has nothing to copy.
             if (target === 'lucide-react' && path.isExportAllDeclaration()) diagnostic('export', lineAt(node), "export * from 'lucide-react' is not supported. Import icons by name from 'lucide-react', or re-export them by name: export { Plus } from 'lucide-react'.");
-            if (target && path.isExportAllDeclaration()) facts.exportsAll = true;
+            if (target && path.isExportAllDeclaration()) {
+              facts.exportsAll = true;
+              if (!ALLOWED.has(target) && !target.endsWith('.css')) facts.relative.push({ target, line: lineAt(node), names: [], specifier: node.source.value });
+            }
             // `export { Plus as Add } from 'lucide-react'` renders Plus wherever Add is used.
             if (target === 'lucide-react') for (const s of node.specifiers ?? []) if (t.isExportSpecifier(s) && s.exportKind !== 'type') addIcon(s.local.name ?? s.local.value, lineAt(node));
             // `export { Widget } from './parts'` needs Widget in parts, like an import does.
@@ -556,6 +559,9 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           if (declaration?.id?.name) facts.exports.add(declaration.id.name);
           if (declaration?.declarations) for (const item of declaration.declarations) for (const name of Object.keys(t.getBindingIdentifiers(item.id))) facts.exports.add(name);
           for (const s of node.specifiers ?? []) {
+            // A type (export type { X }, or a name imported with `type`) is erased, so other files cannot use it as a value.
+            const local = !node.source && t.isIdentifier(s.local) ? path.scope.getBinding(s.local.name) : undefined;
+            if (node.exportKind === 'type' || s.exportKind === 'type' || (local?.path.isImportSpecifier() && (local.path.node.importKind === 'type' || local.path.parent.importKind === 'type'))) continue;
             const exported = s.exported.type === 'StringLiteral' ? s.exported.value : s.exported.name;
             if (exported === 'default') facts.hasDefault = true; else facts.exports.add(exported);
           }
@@ -572,8 +578,11 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         while (t.isTSAsExpression(first) || t.isTSSatisfiesExpression(first) || t.isTSNonNullExpression(first) || t.isParenthesizedExpression(first)) first = first.expression;
         if (callee.type === 'Import') { dynamicImport(node); return; }
         if (t.isIdentifier(callee, { name: 'require' }) && !path.scope.hasBinding('require')) {
-          if (t.isStringLiteral(first)) { protectedStrings.add(first); checkSpecifier(first.value, lineAt(node), first); }
-          else diagnostic('import', lineAt(node), 'Imports must name a file or package as a plain string.');
+          if (t.isStringLiteral(first)) {
+            protectedStrings.add(first);
+            const target = checkSpecifier(first.value, lineAt(node), first);
+            if (target && !ALLOWED.has(target) && !target.endsWith('.css')) facts.relative.push({ target, line: lineAt(node), names: [], specifier: first.value });
+          } else diagnostic('import', lineAt(node), 'Imports must name a file or package as a plain string.');
           return;
         }
         let name = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : '';
@@ -790,8 +799,6 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
         if (!fileFacts.diagnostics.some(item => item.code === 'syntax')) modules.push({ path, code });
         candidates.push(code);
         facts.set(path, fileFacts);
-        for (const item of fileFacts.keys) if (!keys.includes(item)) keys.push(item);
-        for (const item of fileFacts.plainKeys) if (!plainKeys.includes(item)) plainKeys.push(item);
         for (const [name, icon] of fileFacts.icons) if (!iconRequests.has(name) || icon) iconRequests.set(name, icon);
         diagnostics.push(...fileFacts.diagnostics);
       } catch (error) {
@@ -822,10 +829,14 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
       diagnostics.push({ code: 'export', file: path, line: item.line, message: `${item.target} has no ${name === 'default' ? 'default export' : `export "${name}"`}.${fix}`, severity: 'error' });
     }
   }
-  // A table read counts only in a file the app loads: App.tsx and what it imports, file by file.
+  // Saved data counts only in a file the app loads: App.tsx and what it imports, requires or re-exports, file by file.
   const loaded = new Set<string>(facts.has('App.tsx') ? ['App.tsx'] : []);
   for (const path of loaded) for (const item of facts.get(path)?.relative ?? []) if (facts.has(item.target)) loaded.add(item.target);
-  for (const path of loaded) for (const item of facts.get(path)!.tableKeys) if (!tableKeys.includes(item)) tableKeys.push(item);
+  for (const path of loaded) {
+    const fileFacts = facts.get(path)!;
+    for (const [all, items] of [[keys, fileFacts.keys], [tableKeys, fileFacts.tableKeys], [plainKeys, fileFacts.plainKeys]] as const)
+      for (const item of items) if (!all.includes(item)) all.push(item);
+  }
   const app = facts.get('App.tsx');
   if (app && !app.hasDefault) diagnostics.push({ code: 'export', file: 'App.tsx', line: 1, message: 'App.tsx must default-export the app component: export default function App() { ... }', severity: 'error' });
 
