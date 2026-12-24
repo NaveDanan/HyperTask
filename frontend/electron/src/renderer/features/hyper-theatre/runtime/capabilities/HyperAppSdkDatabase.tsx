@@ -93,9 +93,11 @@ function report(error: unknown, table: string, writing: boolean) {
 
 const listeners = new Map<string, Set<() => void>>();
 let listening = false;
+/** Counts whole-database changes (Save app, Cancel, Delete data): an Undo offered before one would write into other data. */
+let era = 0;
 /** Tells every hook on `table` (or on every table, for null) to read again. */
 function changed(table: string | null) {
-  if (table === null) schemas.clear();
+  if (table === null) { schemas.clear(); era++; }
   for (const [name, set] of listeners) if (table === null || name === table) for (const listener of set) listener();
 }
 function subscribe(table: string, listener: () => void) {
@@ -138,7 +140,10 @@ const newId = () => {
 };
 const withId = (row: Record<string, unknown>) => (row.id === undefined || row.id === null ? { ...row, id: newId() } : row);
 
-/** Writes changes in batches of at most 1,000 and about 8 MB; each batch is all or nothing. Returns the added ids. */
+/**
+ * Writes changes in batches of at most 1,000 and about 8 MB, and returns the added ids. All or nothing: when a later
+ * batch is refused, the rows the earlier batches added are removed again.
+ */
 async function writeRows(table: string, ops: Record<string, unknown>[]): Promise<string[]> {
   const ids: string[] = [];
   let batch: Record<string, unknown>[] = [], size = 0;
@@ -155,6 +160,11 @@ async function writeRows(table: string, ops: Record<string, unknown>[]): Promise
       batch.push(op); size += length;
     }
     await flush();
+  } catch (error) {
+    for (let at = 0; at < ids.length; at += OPS) {
+      await call('db.write', { table, ops: ids.slice(at, at + OPS).map(id => ({ op: 'remove', id })) }).catch(() => {});
+    }
+    throw error;
   } finally { changed(table); }
   return ids;
 }
@@ -177,8 +187,6 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
   const latest = React.useRef(options);
   latest.current = options;
   const [state, setState] = React.useState<{ rows: HyperDbRow<T>[]; total: number; ready: boolean }>({ rows: [], total: 0, ready: false });
-  const rowsRef = React.useRef(state.rows);
-  rowsRef.current = state.rows;
 
   React.useEffect(() => {
     let live = true, sequence = 0, queued = false;
@@ -221,7 +229,9 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
         return { rows: (Array.isArray(result.rows) ? result.rows : []) as HyperDbRow<T>[], total: Number(result.total) || 0 };
       } catch (error) { report(error, table, false); return { rows: [] as HyperDbRow<T>[], total: 0 }; }
     };
-    const current = async (id: string) => rowsRef.current.find(row => String(row.id) === String(id)) ?? (await find({ where: { id: String(id) }, limit: 1 })).rows[0];
+    const current = async (id: string) => (await find({ where: { id: String(id) }, limit: 1 })).rows[0];
+    /** Function patches run one after another, each on the stored row, so two quick increments make 2. */
+    let turn: Promise<unknown> = Promise.resolve();
     return {
       async add(row: Record<string, unknown>) {
         const item = withId(isRecord(row) ? row : { value: row });
@@ -232,20 +242,30 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
         if (!Array.isArray(rows)) return null;
         return write(rows.map(row => ({ op: 'add', row: withId(isRecord(row) ? row : { value: row }) })));
       },
-      async update(id: string, patch: unknown) {
-        let change = patch;
-        if (typeof patch === 'function') {
+      update(id: string, patch: unknown): Promise<boolean> {
+        if (typeof patch !== 'function') return isRecord(patch) ? write([{ op: 'update', id: String(id), set: patch }]).then(ids => ids !== null) : Promise.resolve(false);
+        const run = async () => {
           const row = await current(id);
           if (!row) return false;
-          change = (patch as (row: HyperDbRow<T>) => unknown)(row);
-        }
-        if (!isRecord(change)) return false;
-        return (await write([{ op: 'update', id: String(id), set: change }])) !== null;
+          let change: unknown;
+          try { change = (patch as (row: HyperDbRow<T>) => unknown)(row); } catch (error) {
+            const detail = `Database table "${table}": the function given to update() threw: ${error instanceof Error ? error.message : String(error)}`;
+            hyperRecord('runtime-error', detail);
+            console.error(`[hyper] ${detail}`);
+            return false;
+          }
+          if (!isRecord(change)) return false;
+          return (await write([{ op: 'update', id: String(id), set: change }])) !== null;
+        };
+        const result = turn.then(run, run);
+        turn = result.catch(() => {});
+        return result;
       },
       async remove(id: string) {
         const row = await current(id);
         if ((await write([{ op: 'remove', id: String(id) }])) === null) return false;
-        if (row) hyperToast(hyperText('removed'), { undo: () => { void write([{ op: 'add', row: { ...row } }]); } });
+        const offered = era;
+        if (row) hyperToast(hyperText('removed'), { undo: () => { if (era === offered) void write([{ op: 'add', row: { ...row } }]); } });
         return true;
       },
       async clear() { return (await write([{ op: 'clear' }])) !== null; },

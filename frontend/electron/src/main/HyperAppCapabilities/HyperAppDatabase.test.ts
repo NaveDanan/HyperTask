@@ -79,6 +79,10 @@ describe('the checker stand-in answers like the real database', () => {
     const ties = (orderBy: string) => same('db.query', { table: 'expenses', orderBy }).rows.map((row: { id: string }) => row.id).filter((id: string) => id === 'a' || id === 'b');
     expect(ties('createdAt')).toEqual(['a', 'b']);
     expect(ties('-createdAt')).toEqual(['b', 'a']);
+    // A field may be called seq: the stand-in's own order key does not clash with it.
+    same('db.schema', { table: 'counters', fields: { seq: 'number' } });
+    same('db.write', { table: 'counters', ops: [{ op: 'add', row: { id: 's1', seq: 44 } }, { op: 'add', row: { id: 's2', seq: 3 } }] });
+    same('db.query', { table: 'counters', orderBy: '-createdAt' });
     for (const bad of [{ amount: 'twelve' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
       same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'z', ...bad } }] });
     }
@@ -302,6 +306,19 @@ describe('through the capability host', () => {
     expect(sender.changes().at(-1)).toEqual({ table: null });
     expect(await rows(session)).toEqual(['Kept', 'Saved']);
     expect(sender.events.filter(event => event.type === 'dirty').at(-1)).toEqual({ type: 'dirty', appId, value: false });
+  });
+
+  it('keeps changes another window saves while the app is being edited', async () => {
+    const editing = await open(), other = await open();
+    await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Before' } }] });
+    await call(editing, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Draft' } }] }, 'draft');
+    await call(other, 'db.schema', { table: 'clients', fields: { name: 'text', phone: 'text' } });
+    await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Meanwhile', phone: '555' } }] });
+    expect(await rows(editing, 'draft')).toEqual(['Before', 'Draft', 'Meanwhile']);
+    expect(await lifecycle('commit')).toEqual({ ok: true, value: true });
+    const saved = (await call(other, 'db.query', { table: 'clients', orderBy: 'name' })).rows;
+    expect(saved.map((row: { name: string }) => row.name)).toEqual(['Before', 'Draft', 'Meanwhile']);
+    expect(saved[2].phone).toBe('555');
   });
 
   it('gives a preview a throwaway copy that never reaches the draft or the saved app', async () => {

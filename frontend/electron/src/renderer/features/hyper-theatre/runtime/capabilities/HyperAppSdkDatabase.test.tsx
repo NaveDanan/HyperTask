@@ -131,3 +131,56 @@ it('reports a mistake in the app code to the checker and keeps the app running',
   expect(id).toEqual(expect.any(String));
   expect(report().errors.filter(error => error.detail.includes('badValue'))).toEqual([]);
 });
+
+it('adds many rows all or nothing, runs function updates on the stored row, and never throws', async () => {
+  const { useTable, report } = await sdk();
+  let table!: HyperTable<{ name: string; count: number }>;
+  function App() {
+    table = useTable('counters', { fields: { name: 'text', count: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  // 1,001 rows go in two writes; the second is refused, so the first is taken back.
+  const rows = Array.from({ length: 1001 }, (_, index) => ({ name: `Row ${index}`, count: index === 1000 ? 'many' as unknown as number : index }));
+  let ids: string[] | null = [];
+  await act(async () => { ids = await table.addMany(rows); });
+  await settle();
+  expect(ids).toBeNull();
+  expect(table.total).toBe(0);
+
+  let id: string | null = null;
+  await act(async () => { id = await table.add({ name: 'Visits', count: 0 }); });
+  await act(async () => {
+    expect(await table.update(id!, row => ({ count: row.count + 1 }))).toBe(true);
+    expect(await table.update(id!, row => ({ count: row.count + 1 }))).toBe(true);
+  });
+  await act(async () => { await Promise.all([table.update(id!, row => ({ count: row.count + 1 })), table.update(id!, row => ({ count: row.count + 1 }))]); });
+  await settle();
+  expect(table.rows[0].count).toBe(4);
+
+  let result: boolean | undefined;
+  await act(async () => { result = await table.update(id!, () => { throw new Error('oops'); }); });
+  expect(result).toBe(false);
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringContaining('oops') }));
+});
+
+it('drops an offered Undo once the whole database changed (Save app, Cancel or Delete data)', async () => {
+  const { useTable, overlay } = await sdk();
+  let table!: HyperTable<{ name: string }>;
+  function App() {
+    table = useTable('notes', { fields: { name: 'text' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let id: string | null = null;
+  await act(async () => { id = await table.add({ name: 'Draft only' }); });
+  await act(async () => { await table.remove(id!); });
+  const toast = overlay.toasts.at(-1)!;
+  act(() => { for (const listener of listeners.get('db.changed') ?? []) listener({ table: null }); });
+  await act(async () => { toast.undo!(); });
+  await settle();
+  expect(table.total).toBe(0);
+  expect(calls.filter(call => call.method === 'db.write' && call.args.ops.some((op: any) => op.op === 'add'))).toHaveLength(1);
+});
