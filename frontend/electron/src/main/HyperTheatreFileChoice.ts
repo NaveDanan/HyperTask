@@ -2,17 +2,10 @@ import fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 
 /** A file the rehearsal can hand to a file chooser: one the person attached, or a sample. */
 export interface HyperTheatreChoosable { name: string; type: string; bytes(): Uint8Array }
-
-const TYPES: Record<string, string> = {
-  csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', md: 'text/markdown', json: 'application/json',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
-};
-/** The type a browser gives a chosen file, from its extension. */
-export const hyperTheatreFileType = (name: string) => TYPES[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 
 /**
  * Which files answer a chooser with this `accept` list (".csv,image/*,text/plain" style): matching attachments
@@ -45,7 +38,7 @@ function samplePng() {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 const text = (value: string) => () => new TextEncoder().encode(value);
-const sample = (name: string, bytes: () => Uint8Array): HyperTheatreChoosable => ({ name, type: hyperTheatreFileType(name), bytes });
+const sample = (name: string, bytes: () => Uint8Array): HyperTheatreChoosable => ({ name, type: hyperAppFileTypeOf(name), bytes });
 /**
  * Samples for a chooser nothing attached fits. The sheet matches the readSheet stand-in's sample, so code that
  * reads the text itself sees the same rows. Office and PDF samples are placeholders: their readers are stand-ins too.

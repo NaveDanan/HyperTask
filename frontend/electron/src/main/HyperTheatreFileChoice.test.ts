@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { HYPER_THEATRE_SAMPLE_FILES, hyperTheatreFileChooser, hyperTheatreFileType, hyperTheatrePick, type HyperTheatreChoosable } from './HyperTheatreFileChoice';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
+import { HYPER_THEATRE_SAMPLE_FILES, hyperTheatreFileChooser, hyperTheatrePick, type HyperTheatreChoosable } from './HyperTheatreFileChoice';
 
-const file = (name: string): HyperTheatreChoosable => ({ name, type: hyperTheatreFileType(name), bytes: () => new TextEncoder().encode(name) });
+const file = (name: string): HyperTheatreChoosable => ({ name, type: hyperAppFileTypeOf(name), bytes: () => new TextEncoder().encode(name) });
 const names = (files: HyperTheatreChoosable[]) => files.map(item => item.name);
 const samples = [...HYPER_THEATRE_SAMPLE_FILES];
 

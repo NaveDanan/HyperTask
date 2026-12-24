@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 import { hyperAppCapabilityKeys, hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 import { HYPER_APP_SANDBOX } from '@shared/HyperAppSandbox';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
@@ -12,7 +13,7 @@ import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { HyperAppCheckTimeout, HyperAppInteractionCheck, hyperAppCheckCall, hyperAppStorageLost, type HyperAppInteraction } from './HyperAppInteractionCheck';
 import { hyperTheatreDocument, type HyperTheatreDocumentOptions } from './HyperTheatreDocument';
-import { HYPER_THEATRE_SAMPLE_FILES, hyperTheatreFileChooser, hyperTheatreFileType } from './HyperTheatreFileChoice';
+import { HYPER_THEATRE_SAMPLE_FILES, hyperTheatreFileChooser } from './HyperTheatreFileChoice';
 import { hyperTheatreProbeScript, type HyperTheatreInspection } from './HyperTheatreProbe';
 import { hyperTheatreSheetSeed, type HyperTheatreSheetFile } from './HyperTheatreSheets';
 
@@ -435,7 +436,7 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
   // The srcdoc host page may carry Connection-Allowlist (docs section 1); it stops WebRTC from the frame.
   isolated.protocol.handle('hyper-app', () => new Response(host, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'connection-allowlist': '()' } }));
   // A click that opens a file chooser gets an attached file or a sample, never the system Open dialog.
-  const chooser = hyperTheatreFileChooser(uploads.map(file => ({ name: file.name, type: hyperTheatreFileType(file.name), bytes: () => file.data })));
+  const chooser = hyperTheatreFileChooser(uploads.map(file => ({ name: file.name, type: hyperAppFileTypeOf(file.name), bytes: () => file.data })));
   const window = new BrowserWindow({ show: false, width: 720, height: 800, useContentSize: true, webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false } });
   const stop = () => { stopped = true; if (!window.isDestroyed()) window.destroy(); };
   signal.addEventListener('abort', stop, { once: true });
