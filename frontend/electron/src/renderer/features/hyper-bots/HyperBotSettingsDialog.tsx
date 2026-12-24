@@ -15,6 +15,7 @@ import { HyperBotLiveExcelSwitch } from './HyperBotLiveExcel';
 import { HyperBotPermissions } from './HyperBotPermissions';
 import { HyperBotSkills } from './HyperBotSkills';
 import { HyperBotFilesView } from './HyperBotFilesView';
+import { HyperBotPreviewContext, useHyperBotPreview } from './HyperBotPreview';
 import { HyperBotPersonalization } from './HyperBotPersonalization';
 export function HyperBotInstructions({ bot, onChange }: { bot: HyperBotConfig; onChange: (bot: HyperBotConfig) => void }) {
   const { tr } = useTr();
@@ -55,6 +56,10 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
   const [stepLimit, setStepLimit] = useState(() => String(hyperBotsStepLimit(settings.stepLimit)));
   // Only an edited field is saved, so saving another field never writes back a limit changed while the dialog was open.
   const [editedStepLimit, setEditedStepLimit] = useState(false);
+  // Opening a file in the preview closes this dialog, so while settings have unsaved edits a file opens as before.
+  const [initial] = useState(() => ({ draft, name }));
+  const edited = draft !== initial.draft || name !== initial.name || editedPermissions || editedConnections || editedStepLimit;
+  const openPreview = useHyperBotPreview();
   const stepLimitValue = hyperBotParseStepLimit(stepLimit);
   const label = bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings');
   const currentDraft = bot && draft ? {
@@ -91,7 +96,9 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
           <ArrowLeft aria-hidden="true" className="hyper-mirror-icon" />{tr('hyperBots.common.botSettings')}
         </Button>
-        <HyperBotFilesView key={bot.id} botId={bot.id} botName={bot.name} userId={userId} />
+        <HyperBotPreviewContext.Provider value={edited ? null : openPreview}>
+          <HyperBotFilesView key={bot.id} botId={bot.id} botName={bot.name} userId={userId} />
+        </HyperBotPreviewContext.Provider>
       </div>
     </HyperBotModal>;
   }

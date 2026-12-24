@@ -49,8 +49,12 @@ describe('HyperBots trace sanitization and target extraction', () => {
       files: ['Launch-Readiness-Notes.md'],
       addedLines: 2,
       removedLines: 1,
+      fileVerb: 'edited',
       destination: 'bot',
     });
+    // What the patch did to its file is kept, so a finished step still says deleted or moved.
+    expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n*** Delete File: old.md\n*** End Patch' })).toMatchObject({ files: ['old.md'], fileVerb: 'deleted' });
+    expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n*** Update File: a.md\n*** Move to: b.md\n*** End Patch' })).toMatchObject({ fileVerb: 'moved' });
 
     expect(hyperBotsSanitizeTraceArgs('bot_create_file', {
       name: 'Q4-Launch-Audit.md',

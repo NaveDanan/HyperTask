@@ -70,7 +70,6 @@ it('detects the preview kind by MIME type, then extension', () => {
   expect(hyperFilePreviewKind({ name: 'sheet.xlsx' })).toBe('xlsx');
   expect(hyperFilePreviewKind({ name: 'letter.docx' })).toBe('docx');
   expect(hyperFilePreviewKind({ name: 'archive.zip' })).toBe('unsupported');
-  expect(hyperFilePreviewKind({ name: 'x.bin', mimeType: 'application/pdf' })).toBe('pdf');
   expect(hyperFilePreviewDelimiter({ name: 'a.TSV' })).toBe('\t');
   expect(hyperFilePreviewDelimiter({ name: 'a.txt' })).toBeNull();
 });

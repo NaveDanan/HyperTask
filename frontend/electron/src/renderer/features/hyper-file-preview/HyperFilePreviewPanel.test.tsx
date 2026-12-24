@@ -156,3 +156,21 @@ it('animates its width for an open or close only, not when it is restored open',
   expect(state.open).toBe(false);
   expect(panel.classList.contains('is-animated')).toBe(true);
 });
+
+it('Escape works while focus stays in the chat, and a hidden maximised panel takes no room', async () => {
+  const api = fakeApi({ 'a.txt': 'a' });
+  // Opened from a chat card, focus stays outside the sheet.
+  let root = await mount(['a.txt'], api, { mode: 'sheet' });
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  expect(state.open).toBe(false);
+  act(() => mounted!.root.unmount());
+  mounted = null;
+  root = await mount(['a.txt'], api, { maximized: true });
+  await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  expect(state).toMatchObject({ open: true, maximized: false });
+  // Hiding a maximised panel leaves it closed, not stretched across the chat.
+  await act(async () => byLabel(root, 'Maximize preview')!.click());
+  await act(async () => byLabel(root, 'Hide file preview')!.click());
+  expect(state).toMatchObject({ open: false, maximized: true });
+  expect(root.querySelector('.hfp-panel')!.className).not.toContain('is-maximized');
+});

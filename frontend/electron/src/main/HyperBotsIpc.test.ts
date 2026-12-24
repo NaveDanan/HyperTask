@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_MAIL_ORGANIZE_TOOLS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotSetLiveExcel, hyperBotsWithDirectRooms, HyperBotsChannel as B, type HyperBotsConnections, type HyperBotsSettings } from '@shared/HyperBots';
-const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>() }));
-vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => ipc.handlers.set(name, fn), removeHandler: (name: string) => ipc.handlers.delete(name) } }));
+const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>(), shell: { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn() } }));
+vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => ipc.handlers.set(name, fn), removeHandler: (name: string) => ipc.handlers.delete(name) }, shell: ipc.shell }));
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HyperBotsHub, type HyperBotsUser } from './HyperBotsHub';
@@ -458,6 +458,15 @@ it('reads a stored file for the preview with the same target, project and digest
       expect(await call(channel, { botId: 'scout', name: 'report.csv', digest: 'f'.repeat(64) })).toMatchObject({ ok: false, message: expect.stringMatching(/removed or changed/) });
       expect(await call(channel, { botId: 'scout', name: 'plan.md', projectId: hidden })).toMatchObject({ ok: false });
     }
+
+    // Open in default app: a .csv opens in its app; a script (.js runs in Windows Script Host) is shown in its folder.
+    fs.writeFileSync(path.join(own, 'run.js'), 'WScript.Echo(1)');
+    expect(await call(B.LaunchFile, { botId: 'scout', name: 'report.csv', digest })).toMatchObject({ ok: true });
+    expect(ipc.shell.openPath).toHaveBeenCalledWith(expect.stringMatching(/report\.csv$/));
+    ipc.shell.openPath.mockClear();
+    expect(await call(B.LaunchFile, { botId: 'scout', name: 'run.js' })).toMatchObject({ ok: true });
+    expect(ipc.shell.openPath).not.toHaveBeenCalled();
+    expect(ipc.shell.showItemInFolder).toHaveBeenCalledWith(expect.stringMatching(/run\.js$/));
 
     // Past the file size limit nothing is read.
     fs.writeFileSync(path.join(own, 'big.txt'), Buffer.alloc(16 * 1024 * 1024 + 1, 0x61));

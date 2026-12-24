@@ -1,6 +1,6 @@
 // The preview panel's shell. Layout, resize, maximise, narrow-window sheet and open/close animation follow t3code
 // (apps/web/src/components/preview/PreviewPanelShell.tsx, RightPanelResizeHandle.tsx, RightPanelSheet.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Maximize2, Minimize2, PanelRightClose } from 'lucide-react';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import { useTr } from '@/i18n';
@@ -66,9 +66,23 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
     return observeRow(node);
   }, [inline, observeRow]);
   const close = () => update(current => A.setOpen(current, false));
+  // Escape closes the sheet or restores a maximised panel wherever focus is: opening from a chat card leaves it there.
+  const escapes = open && (!inline || maximized);
+  useEffect(() => {
+    if (!escapes) return;
+    const onKey = (event: KeyboardEvent) => {
+      // A held Escape repeats; only the first press acts. An open menu or dialog takes its own Escape.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return;
+      event.preventDefault();
+      update(current => inline ? A.setMaximized(current, false) : A.setOpen(current, false));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [escapes, inline, update]);
   return <aside
     ref={attach}
-    className={cn('hfp-panel', inline ? 'is-inline' : 'is-sheet', open ? 'is-open' : 'is-closed', maximized && inline && 'is-maximized', inline && transition.enabled && 'is-animated')}
+    className={cn('hfp-panel', inline ? 'is-inline' : 'is-sheet', open ? 'is-open' : 'is-closed', open && maximized && inline && 'is-maximized', inline && transition.enabled && 'is-animated')}
     data-preview-panel-mode={mode}
     aria-label={active ? tr('hyperBots.preview.panelNamed', { namedArgs: { name: active.target.name } }) : tr('hyperBots.preview.panel')}
     aria-hidden={!open || undefined}
@@ -77,13 +91,6 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
     onFocus={event => {
       const from = event.relatedTarget;
       if (from instanceof HTMLElement && !event.currentTarget.contains(from)) focusOrigin.current = from;
-    }}
-    onKeyDown={event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-      // A held Escape repeats; only the first press acts.
-      if (event.repeat) return;
-      if (!inline) { event.preventDefault(); close(); }
-      else if (maximized) { event.preventDefault(); update(current => A.setMaximized(current, false)); }
     }}
   >
     {inline && !maximized && <div role="separator" aria-orientation="vertical" aria-label={tr('hyperBots.preview.resize')}

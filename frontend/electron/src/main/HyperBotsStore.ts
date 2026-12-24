@@ -73,20 +73,24 @@ export function hyperBotsSanitizeTraceText(value: string, maxLen = HYPER_BOTS_MA
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
-function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number } {
+/** `fileVerb`: what the patch does to its first file, so a finished step still says deleted or moved (and offers no preview). */
+function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number; fileVerb?: 'edited' | 'created' | 'deleted' | 'moved' } {
   const files: string[] = [];
   let addedLines = 0, removedLines = 0;
+  let fileVerb: 'edited' | 'created' | 'deleted' | 'moved' | undefined;
   for (const line of patch.split(/\r?\n/)) {
-    const header = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/.exec(line);
-    if (header?.[1]) {
-      const name = header[1].trim();
+    const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/.exec(line);
+    if (header?.[2]) {
+      const name = header[2].trim();
       if (name && !files.includes(name)) files.push(name);
+      fileVerb ??= header[1] === 'Add' ? 'created' : header[1] === 'Delete' ? 'deleted' : 'edited';
       continue;
     }
+    if (/^\*\*\* Move to:/.test(line) && files.length === 1) { fileVerb = 'moved'; continue; }
     if (line.startsWith('+') && !line.startsWith('+++')) addedLines++;
     else if (line.startsWith('-') && !line.startsWith('---')) removedLines++;
   }
-  return { files, addedLines, removedLines };
+  return { files, addedLines, removedLines, ...(fileVerb && { fileVerb }) };
 }
 
 /** Extracts a concise, safe primary target (filename, query, workbook, issue, etc.) for a tool call. */
@@ -136,6 +140,7 @@ export function hyperBotsSanitizeTraceArgs(tool: string, args: unknown): Record<
     if (stats.files.length) out.files = stats.files.slice(0, 6).map(f => hyperBotsSanitizeTraceText(f, 80));
     out.addedLines = stats.addedLines;
     out.removedLines = stats.removedLines;
+    if (stats.fileVerb) out.fileVerb = stats.fileVerb;
   }
   let count = Object.keys(out).length;
   for (const [k, v] of Object.entries(record)) {

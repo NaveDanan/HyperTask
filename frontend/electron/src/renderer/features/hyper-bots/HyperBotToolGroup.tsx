@@ -19,8 +19,11 @@ import { HyperBotSpinner } from './HyperBotSpinner';
 import { useHyperBotPreview } from './HyperBotPreview';
 import { HyperBotFileName, HyperBotProjectId } from '@shared/HyperBotFiles';
 
-/** Steps whose file is a stored bot or project file the preview panel can open. */
-const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch', 'bot_create_file', 'bot_artifact_create', 'bot_artifact_edit']);
+/**
+ * Steps whose named file is a stored bot or project file the preview panel can open. A new file can be saved as
+ * "name (2).ext", so creating steps are left out; their file card in the reply opens the saved file.
+ */
+const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch', 'bot_artifact_edit']);
 
 export interface HyperBotToolGroupProps {
   tools: readonly HyperAgentLiveTool[];
@@ -103,11 +106,13 @@ function HyperBotToolRow({
   const targetText = formatted.target ?? '';
   const direction = textDirection(targetText) === 'rtl' ? 'rtl' : undefined;
   const toggle = () => setOpen(v => !v);
-  // A file the step read, created or edited opens in the preview panel (its current version); a deleted one does not.
+  // A file a finished step read or edited opens in the preview panel (its current version). A patch opens only when it
+  // is known to have edited or added its file, never one it deleted or moved.
   const projectId = HyperBotProjectId.safeParse(item.args?.projectId).data;
   const previewName = HyperBotFileName.safeParse(formatted.fileName).data;
   const fileBot = approval?.botId ?? botId;
-  const preview = openPreview && fileBot && previewName && PREVIEW_TOOLS.has(item.tool) && item.status !== 'running' && formatted.fileVerb !== 'deleted' && formatted.fileVerb !== 'moved'
+  const preview = openPreview && fileBot && previewName && PREVIEW_TOOLS.has(item.tool) && item.status === 'done'
+    && (item.tool !== 'bot_apply_patch' || formatted.fileVerb === 'edited' || formatted.fileVerb === 'created')
     ? () => openPreview({ botId: fileBot, name: previewName, ...(projectId && { projectId }) })
     : null;
 

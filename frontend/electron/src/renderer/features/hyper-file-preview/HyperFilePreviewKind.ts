@@ -15,20 +15,19 @@ function extensionOf(name: string) {
   return dot > 0 ? lower.slice(dot) : '';
 }
 
-/** Detection is by MIME type first when one is given, then by extension. */
-export function hyperFilePreviewKind(file: { readonly name: string; readonly mimeType?: string }): HyperFilePreviewKind {
-  const mime = file.mimeType?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+/** Detection is by extension: the preview gets file names only. */
+export function hyperFilePreviewKind(file: { readonly name: string }): HyperFilePreviewKind {
   const extension = extensionOf(file.name);
-  if (extension === '.docx' || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
-  if (extension === '.xlsx' || mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'xlsx';
-  if (extension === '.pptx' || mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'pptx';
-  if (mime === 'application/pdf' || extension === '.pdf') return 'pdf';
-  if (mime === 'text/markdown' || mime === 'text/x-markdown' || /^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return 'markdown';
+  if (extension === '.docx') return 'docx';
+  if (extension === '.xlsx') return 'xlsx';
+  if (extension === '.pptx') return 'pptx';
+  if (extension === '.pdf') return 'pdf';
+  if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return 'markdown';
   // An SVG shows as an <img>, where it runs no script and loads nothing from outside.
-  if (mime.startsWith('image/') || IMAGE_EXTENSION.test(extension)) return 'image';
-  if (mime.startsWith('text/') || TEXT_EXTENSION.test(extension)) return 'text';
+  if (IMAGE_EXTENSION.test(extension)) return 'image';
+  if (TEXT_EXTENSION.test(extension)) return 'text';
   // Brain and note files without an extension, such as README, are text.
-  if (!extension && !mime) return 'text';
+  if (!extension) return 'text';
   return 'unsupported';
 }
 
@@ -36,10 +35,7 @@ export function hyperFilePreviewExtension(name: string) {
   return extensionOf(name).slice(1) || null;
 }
 
-export function hyperFilePreviewDelimiter(file: { name: string; mimeType?: string }): ',' | '\t' | null {
-  const mime = file.mimeType?.split(';', 1)[0]?.trim().toLowerCase();
-  if (mime === 'text/csv') return ',';
-  if (mime === 'text/tab-separated-values') return '\t';
+export function hyperFilePreviewDelimiter(file: { name: string }): ',' | '\t' | null {
   if (/\.csv$/i.test(file.name)) return ',';
   if (/\.tsv$/i.test(file.name)) return '\t';
   return null;

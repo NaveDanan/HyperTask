@@ -24,7 +24,7 @@ export default function HyperFilePreviewTable({ text, delimiter, label }: { text
   const { rows, truncated } = useMemo(() => hyperParseDelimited(text, delimiter, LIMITS), [text, delimiter]);
   const header = rows[0] ?? [];
   const body = rows.slice(1);
-  const columns = useMemo(() => rows.slice(0, SAMPLE_ROWS).reduce((most, row) => Math.max(most, row.length), 0), [rows]);
+  const columns = useMemo(() => rows.reduce((most, row) => Math.max(most, row.length), 0), [rows]);
   const template = useMemo(() => ['4rem', ...hyperTableColumnWidths(rows, columns).map(width => width + 'ch')].join(' '), [rows, columns]);
   const scroll = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({ count: body.length, getScrollElement: () => scroll.current, estimateSize: () => ROW_HEIGHT, overscan: 12 });
