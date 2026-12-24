@@ -6,7 +6,10 @@
       "in_progress": "בביצוע",
       "completed": "הושלם",
       "cancelled": "בוטל",
-      "stepsProgress": "{done}/{total} שלבים"
+      "stepsProgress": "{done}/{total} שלבים",
+      "failed": "ההרצה נכשלה",
+      "failedProgress": "ההרצה נכשלה · {done}/{total} שלבים",
+      "failedNote": "ההרצה נכשלה לפני שהסתיימה, ולכן ייתכן ששלבים שסומנו כהושלמו לא בוצעו בפועל. כדאי לבדוק את התוצאות."
     }
   }
 }
