@@ -4,7 +4,7 @@ import { hyperBotsStoredResult, hyperAgentEscapeJson } from './HyperAgentOutput'
 export { hyperBotsStoredResult, hyperBotsFitResult } from './HyperAgentOutput';
 import type { HyperAgentFullHistory } from './HyperAgentTypes';
 import { runHyperAgent } from './HyperAgentRunner';
-import { HyperBotCheckpoint, createHyperBotProfile } from './HyperBotProfile';
+import { HyperBotCheckpoint, createHyperBotProfile, hyperBotLimitText } from './HyperBotProfile';
 import { createHyperAgentModel, type HyperAgentModel } from './HyperAgentModel';
 import type { HyperAgentMessage } from './HyperAgentTypes';
 import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry } from '@shared/HyperAgent';
@@ -22,7 +22,7 @@ import {
   HYPER_CLOUD_REPLY_APPROVAL, HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsDraftOnly, hyperBotsMailDelivery, hyperBotsUpgraded, hyperBotsWithDirectRooms, hyperBotsWithArtifactTools, hyperBotsToolPolicy,
   HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, hyperBotsWithArtifactTemplateTools, HYPER_BOT_FILE_TOOLS, HYPER_BOT_VAULT_TOOLS, hyperBotIsFileTool, hyperBotIsVaultTool,
   hyperBotIsExcelLiveTool, hyperBotUniqueId, type HyperBotsConnectionState,
-  type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsDisplayText, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput, type HyperBotsEditInput,
+  type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsDisplayText, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput, type HyperBotsRunEndCause, type HyperBotsEditInput,
   type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRoomReset, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
   type HyperBotsFileWrite,
 } from '@shared/HyperBots';
@@ -233,6 +233,22 @@ const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
 const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
 const STOPPED_BEFORE_SAVE = 'Stopped before saving; no file was created.';
+/**
+ * HyperTask's own words for a run that ended without its answer (English; the renderer shows them in the owner's language
+ * from `runEnd`). Never the model's draft: a failed rewrite must not read as success. No Continue: the chat has no such control.
+ */
+const RUN_END_CAUSE: Record<HyperBotsRunEndCause, string> = {
+  stopped: 'You stopped this run before it finished.',
+  failedSteps: 'This run stopped because its last steps kept failing.',
+  limit: 'This run stopped because it reached its limit.',
+  rewriteCheck: 'A rewritten file did not pass the automatic check, so it was not saved.',
+  noModelAnswer: 'The model stopped answering before the work was done.',
+  other: 'This run could not finish.',
+};
+export function hyperBotRunEndText(cause: HyperBotsRunEndCause, savedFiles: boolean): string {
+  return [RUN_END_CAUSE[cause], savedFiles ? 'These files were saved before it ended. Check them before you use them.' : 'No file was saved.',
+    'To try again, send your request again.'].join(' ');
+}
 /** These tools save files only right after beforeFileWrite (artifact create, edit, split), so until it runs nothing was saved. */
 const SAVES_AFTER_WRITE_CHECK = new Set(['bot_artifact_create', 'bot_artifact_edit']);
 /** An unknown outcome as the model sees it: what the tool reported, with the steps it had confirmed, never re-run. */
@@ -1838,6 +1854,9 @@ export class HyperBotsRuntime {
       }
     }
     await stopChildren;
+    // Files this run saved before the owner stopped it are handed over, so they never sit unseen in the bot folder.
+    const stopped = this.store.getRun(runId);
+    if (stopped) await this.postRunEnd(stopped, 'stopped');
   }
 
   async idle(): Promise<void> {
@@ -2209,8 +2228,10 @@ export class HyperBotsRuntime {
     run = this.store.getRun(runId) ?? run;
     if (signal.aborted || !this.currentRun(run) || finished(run.status)) return;
     if (outcome.kind === 'final') await this.reply(run, outcome.text);
-    else if (outcome.kind === 'failed') this.fail(runId, this.withOfficeModelFailure(runId, outcome.error));
-    else if (outcome.kind === 'budget') this.fail(runId, this.withOfficeModelFailure(runId, profile.report(undefined, checkpoint.state())));
+    else if (outcome.kind === 'failed') {
+      const error = this.withOfficeModelFailure(runId, outcome.error);
+      await this.endRun(runId, error, error === outcome.error ? 'other' : 'noModelAnswer');
+    } else if (outcome.kind === 'budget') await this.endRun(runId, this.withOfficeModelFailure(runId, hyperBotLimitText(outcome.limit)), outcome.limit === 'guard' ? 'failedSteps' : 'limit');
   }
 
   /** A run that ends early after its Office rewrite lost the model says so, instead of only naming the limit it reached. */
@@ -2829,8 +2850,8 @@ export class HyperBotsRuntime {
       const saved=managed.some(a=>a.status==='done');
       const last=incomplete.at(-1)?.error ?? '';
       // A model that never answered did not fail validation: its own message says what happened.
-      if (officeModelFailure(last)) return this.fail(run.id, (saved?'Successfully validated files remain in their destination. ':'')+last);
-      return this.fail(run.id, 'The Office rewrite did not pass automatic validation for every output. '+(saved?'Successfully validated files remain in their destination. ':'No validated output was saved. ')+last);
+      if (officeModelFailure(last)) return this.endRun(run.id, (saved?'Successfully validated files remain in their destination. ':'')+last, 'noModelAnswer');
+      return this.endRun(run.id, 'The Office rewrite did not pass automatic validation for every output. '+(saved?'Successfully validated files remain in their destination. ':'No validated output was saved. ')+last, 'rewriteCheck');
     }
     if (!this.currentRun(run)) return;
     const trigger = this.store.getMessage(run.triggerMessageId);
@@ -2838,65 +2859,8 @@ export class HyperBotsRuntime {
     const reply = cloud ? { text: content, openui: undefined } : hyperBotOpenUiReply(content);
     const workspace = !cloud && this.deps.workspace;
     const plain = reply.text.slice(0, MAX_TEXT);
-    const completed = this.store.listApprovals({ runId: run.id, status: ['done'] });
-    // File tool results of this run: project files keep their project (and its name) on the reply's cards.
-    const fileResults = completed.flatMap(approval => {
-      if (!approval.result || !hyperBotIsFileTool(approval.tool)) return [];
-      try {
-        const value: unknown = JSON.parse(approval.result);
-        return value && typeof value === 'object' ? [{ tool: approval.tool, value: value as Record<string, unknown> }] : [];
-      } catch { return []; }
-    });
-    // A project file is attached only while the owner can access its project (the same check as the file tools): a
-    // directive naming another or a removed project, or one from another workspace, attaches nothing.
-    const projectIds = new Set<string>();
-    if (workspace && plain.includes(':artifact{')) {
-      hyperBotReplyArtifacts(plain, (_name, options) => { if (options?.projectId) projectIds.add(options.projectId); throw new Error('scan'); });
-    }
-    for (const { value } of fileResults) {
-      for (const row of [value, value.file, ...(Array.isArray(value.files) ? value.files : [])]) {
-        const projectId = row && typeof row === 'object' ? (row as { projectId?: unknown }).projectId : undefined;
-        if (typeof projectId === 'string') projectIds.add(projectId);
-      }
-    }
-    const projects = new Map<string, string>();
-    // A reply names at most a few projects; more are never resolved (their files are not attached).
-    await Promise.all([...projectIds].slice(0, 16).map(async id => {
-      const project = await this.projectRef(id);
-      if (project) projects.set(id, project.name);
-    }));
+    const { completed, prose, artifacts, attachments } = await this.replyFiles(run, plain, workspace);
     if (this.stopped || !this.currentRun(run) || finished(this.store.getRun(run.id)?.status ?? 'failed')) return;
-    const reference = (store: HyperBotWorkspace, name: string, projectId?: string) => {
-      if (!projectId) return { ...store.reference(run.botId, name), botInstance: run.botInstance };
-      if (!projects.has(projectId)) throw new Error('This project is unavailable.');
-      return store.referenceInScope({ kind: 'project', projectId }, name, { botId: run.botId, projectName: projects.get(projectId) });
-    };
-    const sameFile = (a: { name: string; projectId?: string }, b: { name: string; projectId?: string }) =>
-      (a.projectId ?? '') === (b.projectId ?? '') && a.name.toLowerCase() === b.name.toLowerCase();
-    const { text: prose, artifacts } = workspace && plain.includes(':artifact{')
-      ? hyperBotReplyArtifacts(plain, (name, options) => reference(workspace, name, options?.projectId)) : { text: plain, artifacts: [] };
-    for (const { tool, value } of fileResults) {
-      if (!workspace || tool !== 'bot_apply_patch' || !Array.isArray(value.changes)) continue;
-      const projectId = typeof value.projectId === 'string' ? value.projectId : undefined;
-      for (const change of value.changes as { action?: unknown; name?: unknown }[]) {
-        if (typeof change?.name !== 'string' || change.action === 'deleted' || artifacts.length >= 12) continue;
-        if (artifacts.some(artifact => sameFile(artifact, { name: change.name as string, projectId }))) continue;
-        try { artifacts.push(HyperBotArtifact.parse(reference(workspace, change.name, projectId))); }
-        catch { /* a later action removed the file */ }
-      }
-    }
-    const createdFiles = fileResults.flatMap(({ tool, value }) => tool === 'bot_create_file' || tool === 'bot_artifact_create' || tool === 'bot_artifact_edit'
-      ? (Array.isArray(value.files) ? value.files : [value.file]) : []);
-    const attachments = createdFiles.flatMap(raw => {
-      try {
-        const file = HyperBotAttachment.safeParse(raw);
-        if (!file.success || file.data.botId !== run.botId) return [];
-        if (file.data.projectId && !projects.has(file.data.projectId)) return [];
-        const ref = workspace ? { ...file.data, ...reference(workspace, file.data.name, file.data.projectId) }
-          : { ...file.data, ...(!file.data.projectId && { botInstance: run.botInstance }) };
-        return artifacts.some(artifact => artifact.digest === ref.digest && sameFile(artifact, ref)) ? [] : [ref];
-      } catch { return []; }
-    }).filter((file, index, all) => all.findIndex(other => other.digest === file.digest && sameFile(other, file)) === index).slice(0, HYPER_BOT_REPLY_ATTACHMENTS);
     const templateOffers = run.templateChat && !cloud && this.hasTool(this.settings(), run.botId, 'bot_artifact_template_create')
       ? hyperBotTemplateOffers(completed, [...attachments, ...artifacts], this.uploads(run)) : [];
     let text = prose.trim() || (reply.openui ? 'Interactive reply' : artifacts.length || attachments.length ? '' : '(no reply)');
@@ -2933,5 +2897,97 @@ export class HyperBotsRuntime {
     if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
     this.setRun(run, { status: 'done', error: null });
     this.enqueueReflection(run, trigger);
+  }
+
+  /** Fails a run, first handing over what it saved in HyperTask's own message (see postRunEnd). */
+  private async endRun(runId: string, error: string, cause: HyperBotsRunEndCause): Promise<void> {
+    const run = this.store.getRun(runId);
+    if (!run || finished(run.status)) return;
+    await this.postRunEnd(run, cause);
+    this.fail(runId, error);
+  }
+
+  /**
+   * A run that failed or was stopped still answers: HyperTask posts the plain cause, the files the run saved and the next
+   * step, never the model's draft. A stop, or a cause the run's error already says plainly, posts only when files were
+   * saved. Cloud rooms post nothing here: their replies go out under the owner's approval.
+   */
+  private async postRunEnd(run: HyperBotsRun, cause: HyperBotsRunEndCause): Promise<void> {
+    if (this.stopped || isCloudRoom(run.roomId) || !run.botInstance || this.store.currentBotInstance(run.botId) !== run.botInstance) return;
+    const { artifacts, attachments } = await this.replyFiles(run, '', this.deps.workspace);
+    const saved = artifacts.length + attachments.length > 0;
+    if (!saved && (cause === 'stopped' || cause === 'other')) return;
+    if (this.stopped || this.store.currentBotInstance(run.botId) !== run.botInstance) return;
+    const trigger = this.store.getMessage(run.triggerMessageId);
+    const { message, created } = this.store.addMessage({
+      roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text: hyperBotRunEndText(cause, saved),
+      model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1, runEnd: { cause },
+      ...(!this.externalInput(run) && { localReplyBy: run.botInstance }),
+      ...(attachments.length && { attachments }), ...(artifacts.length && { artifacts }),
+    });
+    if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
+  }
+
+  /** The files a run saved (done file tools), plus those its reply text names; the reply text without those names. */
+  private async replyFiles(run: HyperBotsRun, plain: string, workspace: HyperBotWorkspace | false | undefined) {
+    const completed = this.store.listApprovals({ runId: run.id, status: ['done'] });
+    // File tool results of this run: project files keep their project (and its name) on the reply's cards.
+    const fileResults = completed.flatMap(approval => {
+      if (!approval.result || !hyperBotIsFileTool(approval.tool)) return [];
+      try {
+        const value: unknown = JSON.parse(approval.result);
+        return value && typeof value === 'object' ? [{ tool: approval.tool, value: value as Record<string, unknown> }] : [];
+      } catch { return []; }
+    });
+    // A project file is attached only while the owner can access its project (the same check as the file tools): a
+    // directive naming another or a removed project, or one from another workspace, attaches nothing.
+    const projectIds = new Set<string>();
+    if (workspace && plain.includes(':artifact{')) {
+      hyperBotReplyArtifacts(plain, (_name, options) => { if (options?.projectId) projectIds.add(options.projectId); throw new Error('scan'); });
+    }
+    for (const { value } of fileResults) {
+      for (const row of [value, value.file, ...(Array.isArray(value.files) ? value.files : [])]) {
+        const projectId = row && typeof row === 'object' ? (row as { projectId?: unknown }).projectId : undefined;
+        if (typeof projectId === 'string') projectIds.add(projectId);
+      }
+    }
+    const projects = new Map<string, string>();
+    // A reply names at most a few projects; more are never resolved (their files are not attached).
+    await Promise.all([...projectIds].slice(0, 16).map(async id => {
+      const project = await this.projectRef(id);
+      if (project) projects.set(id, project.name);
+    }));
+    const reference = (store: HyperBotWorkspace, name: string, projectId?: string) => {
+      if (!projectId) return { ...store.reference(run.botId, name), botInstance: run.botInstance };
+      if (!projects.has(projectId)) throw new Error('This project is unavailable.');
+      return store.referenceInScope({ kind: 'project', projectId }, name, { botId: run.botId, projectName: projects.get(projectId) });
+    };
+    const sameFile = (a: { name: string; projectId?: string }, b: { name: string; projectId?: string }) =>
+      (a.projectId ?? '') === (b.projectId ?? '') && a.name.toLowerCase() === b.name.toLowerCase();
+    const { text: prose, artifacts } = workspace && plain.includes(':artifact{')
+      ? hyperBotReplyArtifacts(plain, (name, options) => reference(workspace, name, options?.projectId)) : { text: plain, artifacts: [] };
+    for (const { tool, value } of fileResults) {
+      if (!workspace || tool !== 'bot_apply_patch' || !Array.isArray(value.changes)) continue;
+      const projectId = typeof value.projectId === 'string' ? value.projectId : undefined;
+      for (const change of value.changes as { action?: unknown; name?: unknown }[]) {
+        if (typeof change?.name !== 'string' || change.action === 'deleted' || artifacts.length >= 12) continue;
+        if (artifacts.some(artifact => sameFile(artifact, { name: change.name as string, projectId }))) continue;
+        try { artifacts.push(HyperBotArtifact.parse(reference(workspace, change.name, projectId))); }
+        catch { /* a later action removed the file */ }
+      }
+    }
+    const createdFiles = fileResults.flatMap(({ tool, value }) => tool === 'bot_create_file' || tool === 'bot_artifact_create' || tool === 'bot_artifact_edit'
+      ? (Array.isArray(value.files) ? value.files : [value.file]) : []);
+    const attachments = createdFiles.flatMap(raw => {
+      try {
+        const file = HyperBotAttachment.safeParse(raw);
+        if (!file.success || file.data.botId !== run.botId) return [];
+        if (file.data.projectId && !projects.has(file.data.projectId)) return [];
+        const ref = workspace ? { ...file.data, ...reference(workspace, file.data.name, file.data.projectId) }
+          : { ...file.data, ...(!file.data.projectId && { botInstance: run.botInstance }) };
+        return artifacts.some(artifact => artifact.digest === ref.digest && sameFile(artifact, ref)) ? [] : [ref];
+      } catch { return []; }
+    }).filter((file, index, all) => all.findIndex(other => other.digest === file.digest && sameFile(other, file)) === index).slice(0, HYPER_BOT_REPLY_ATTACHMENTS);
+    return { completed, prose, artifacts, attachments };
   }
 }

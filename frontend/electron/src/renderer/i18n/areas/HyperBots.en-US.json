@@ -118,6 +118,18 @@
       "stop": "Stop",
       "stopped": "Stopped"
     },
+    "runEnd": {
+      "stopped": "You stopped this run before it finished.",
+      "failedSteps": "This run stopped because its last steps kept failing.",
+      "limit": "This run stopped because it reached its limit.",
+      "rewriteCheck": "A rewritten file did not pass the automatic check, so it was not saved.",
+      "noModelAnswer": "The model stopped answering before the work was done.",
+      "other": "This run could not finish.",
+      "saved": "These files were saved before it ended. Check them before you use them.",
+      "nothingSaved": "No file was saved.",
+      "next": "To try again, send your request again.",
+      "details": "Details"
+    },
     "composer": {
       "dropFiles": "Drop files to attach",
       "addFiles": "Add files…",

@@ -537,7 +537,13 @@ export interface HyperBotsMessage {
   artifacts?: HyperBotArtifact[];
   secretRequest?: HyperBotSecretRequest;
   templateOffers?: HyperBotTemplateOffer[];
+  /** Set on the message HyperTask itself posts for a run that failed or was stopped; the renderer words it in the owner's language. */
+  runEnd?: HyperBotsRunEnd;
 }
+/** Why a run ended without its answer, in words the owner can act on. The internal error text stays on the run. */
+export const HYPER_BOTS_RUN_END_CAUSES = ['stopped', 'failedSteps', 'limit', 'rewriteCheck', 'noModelAnswer', 'other'] as const;
+export type HyperBotsRunEndCause = typeof HYPER_BOTS_RUN_END_CAUSES[number];
+export interface HyperBotsRunEnd { cause: HyperBotsRunEndCause }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
 export interface HyperBotsRunSummary {
   workPlan?: import('./HyperAgent').HyperAgentPlan;

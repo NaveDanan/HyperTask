@@ -3129,6 +3129,92 @@ test('one accepted Office output cannot conceal a failed second output',async()=
  await runtime.stop();
 });
 
+// N14, N15, N28 (small-model test, made-up data): a run that failed or was stopped ended with no reply, hid the files it had
+// saved, or told the owner to "continue" with no such control. HyperTask now answers for it with its own message.
+describe('a failed or stopped run still answers and hands over its files', () => {
+ const savedFile = (name: string) => ({ file: { name, size: 10, type: 'docx', botId: 'scout', digest: createHash('sha256').update(name).digest('hex') } });
+ const letterBot = (tools: HyperBotsToolName[]) => testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Write letters.',model:'old-model',tools}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]});
+ // Like the real file tools, each call adds a new private file, which needs no review.
+ const privateFiles = (...list: FakeTool[]) => { for (const tool of list) tool.bind = async () => ({ destination: 'Bot folder', fingerprint: 'private', newFilesOnly: true }); return list; };
+ const botMessages = (store: HyperBotsStore) => store.listMessages('dm-scout').filter(m => m.author.kind === 'bot');
+ const internal = /validation gate|budget|continue|[{}]|Both letters are done/i;
+
+ test('a rewrite that fails after another file was saved posts the plain cause and that file, not the model draft', async () => {
+  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+  edit.run=async(args)=>{edit.runs++;
+   if((args as {outputName:string}).outputName==='second.docx')throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate. {"issues":[{"kind":"unchanged_text_position","block":"b1"}]}');
+   return savedFile('first.docx');};
+  const engine=fakeEngine((_input,n)=>n===1?tools(...['first.docx','second.docx'].map((outputName,i)=>call('copy-'+i,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up-letter.docx',outputName,destination:'bot'}))):say('Both letters are done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_artifact_edit']));
+   await runtime.post({roomId:'dm-scout',text:'Fill two copies of my letter for Erin Watts.',clientMessageId:randomUUID()});await runtime.idle();
+   const run=store.listRuns()[0]!;
+   expect(run.status).toBe('failed');
+   expect(run.error).toMatch(/validation gate/); // the detail stays on the run, behind Details
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runId:run.id,runEnd:{cause:'rewriteCheck'}});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['first.docx']);
+   expect(message!.text).toBe('A rewritten file did not pass the automatic check, so it was not saved. These files were saved before it ended. Check them before you use them. To try again, send your request again.');
+   expect(message!.text).not.toMatch(internal);
+  } finally { await runtime.stop(); }
+ });
+
+ test('Stop hands over the files the run saved before it', async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write'), slow=fakeTool('bot_artifact_edit','write');
+  create.run=async()=>{create.runs++;return savedFile('made-up-notes.docx');};
+  slow.run=(_args,signal)=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true}));
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('create','bot_create_file',{name:'made-up-notes.docx'}))
+   :n===2?tools(call('slow','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up-notes.docx',outputName:'final.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create,slow)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_create_file','bot_artifact_edit']));
+   const post=await runtime.post({roomId:'dm-scout',text:'Write my notes, then a final copy.',clientMessageId:randomUUID()});
+   await vi.waitFor(()=>expect(store.listApprovals().find(a=>a.toolCallId==='slow')?.status).toBe('executing'),{timeout:10000});
+   await runtime.stopRun(post.runs[0]!.id);await runtime.idle();
+   expect(store.listRuns()[0]).toMatchObject({status:'failed',stopReason:'owner'});
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runEnd:{cause:'stopped'},text:expect.stringMatching(/^You stopped this run before it finished\. These files were saved/)});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['made-up-notes.docx']);
+  } finally { await runtime.stop(); }
+ }, 15000);
+
+ test('Stop before anything was saved keeps the plain Stopped notice and posts nothing', async () => {
+  const store=new HyperBotsStore(null), slow=fakeTool('bot_artifact_edit','write');
+  slow.run=(_args,signal)=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true}));
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('slow','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up.docx',outputName:'final.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(slow)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_artifact_edit']));
+   const post=await runtime.post({roomId:'dm-scout',text:'Make a final copy.',clientMessageId:randomUUID()});
+   await vi.waitFor(()=>expect(store.listApprovals()[0]?.status).toBe('executing'),{timeout:10000});
+   await runtime.stopRun(post.runs[0]!.id);await runtime.idle();
+   expect(botMessages(store)).toEqual([]);
+  } finally { await runtime.stop(); }
+ }, 15000);
+
+ test('a run ended by repeated failed steps says so plainly and never asks to continue', async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write');
+  create.run=async(args)=>{create.runs++;throw new HyperBotsToolError('refused','Could not write '+(args as {name:string}).name+'.');};
+  const engine=fakeEngine((_input,n)=>n<=8?tools(call('c'+n,'bot_create_file',{name:`made-up-${n}.docx`})):say('The run reached its budget. Continue to finish the remaining work.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_create_file']));
+   await runtime.post({roomId:'dm-scout',text:'Write six made-up letters.',clientMessageId:randomUUID()});await runtime.idle();
+   expect(create.runs).toBe(6);
+   const run=store.listRuns()[0]!;
+   expect(run.status).toBe('failed');
+   expect(run.error).toBe('The run stopped because its recent steps kept failing or repeating the same call.');
+   expect(run.error).not.toMatch(/budget|continue/i);
+   const [message]=botMessages(store);
+   expect(message).toMatchObject({runEnd:{cause:'failedSteps'},text:'This run stopped because its last steps kept failing. No file was saved. To try again, send your request again.'});
+   expect(message!.text).not.toMatch(internal);
+  } finally { await runtime.stop(); }
+ });
+});
+
 
 test('binds a newly saved identical bot-file template before rewrite approval when the model repeats inputName',async()=>{
  const dir=realpathSync.native(mkdtempSync(join(tmpdir(),'hyper-template-route-')));

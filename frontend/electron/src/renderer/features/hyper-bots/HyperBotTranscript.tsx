@@ -5,7 +5,7 @@ import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
 import { HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
+import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunEndCause, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
@@ -62,6 +62,23 @@ export function hyperBotFailuresByGroup(groups: HyperBotMessageGroup[], runs: Hy
   }
   return placed;
 }
+const RUN_END_KEYS: Record<HyperBotsRunEndCause, string> = {
+  stopped: 'hyperBots.runEnd.stopped', failedSteps: 'hyperBots.runEnd.failedSteps', limit: 'hyperBots.runEnd.limit',
+  rewriteCheck: 'hyperBots.runEnd.rewriteCheck', noModelAnswer: 'hyperBots.runEnd.noModelAnswer', other: 'hyperBots.runEnd.other',
+};
+/**
+ * HyperTask's own message for a run that failed or was stopped, in the owner's language: the plain cause, whether files
+ * were saved, and what to do next. The run's internal error stays behind Details; an unnamed cause shows it in the line.
+ */
+function HyperBotRunEndText({ message, run }: { message: HyperBotsMessage & { runEnd: NonNullable<HyperBotsMessage['runEnd']> }; run?: HyperBotsRunSummary }) {
+  const { tr } = useTr();
+  const { cause } = message.runEnd, saved = !!message.attachments?.length || !!message.artifacts?.length;
+  const error = cause === 'stopped' || run?.error === hyperEndpointUnavailable ? null : run?.error;
+  return <div className="hb-run-end" dir="auto">
+    <p>{tr(RUN_END_KEYS[cause])}{cause === 'other' && error ? <> <bdi>{error}</bdi></> : null} {tr(saved ? 'hyperBots.runEnd.saved' : 'hyperBots.runEnd.nothingSaved')} {tr('hyperBots.runEnd.next')}</p>
+    {cause !== 'other' && error && <details className="hb-run-end__details"><summary>{tr('hyperBots.runEnd.details')}</summary><p dir="auto"><bdi>{error}</bdi></p></details>}
+  </div>;
+}
 export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onDecide, onAction, loadEarlier, loadingEarlier, onEdit, editBlocked, editStore }: { snapshot: HyperBotsSnapshot; bot?: HyperBotConfig; name: string; members: HyperBotConfig[]; deciding: string[]; onDecide: (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void; onAction?: HyperBotsApi['act']; loadEarlier?: () => void; loadingEarlier?: boolean;
   /** Replaces a sent owner message and re-runs the bots from it; resolves ok once main accepted it. `seenMessageId` is
    * the newest message shown when the editor opened (or when a save was refused because the chat changed), so main
@@ -115,7 +132,9 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const botName = (id: string) => snapshot.settings.bots.find(row => row.id === id)?.name ?? id;
   const locale = useI18nStore(state => state.locale);
   const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
-  const groups = hyperBotMessageGroups(snapshot.messages, locale), failures = hyperBotFailuresByGroup(groups, snapshot.runs);
+  // A run HyperTask answered for (runEnd) says why it ended in that message, so it gets no separate failure notice.
+  const answeredEnds = new Set(snapshot.messages.flatMap(message => message.runEnd && message.runId ? [message.runId] : []));
+  const groups = hyperBotMessageGroups(snapshot.messages, locale), failures = hyperBotFailuresByGroup(groups, snapshot.runs.filter(run => !answeredEnds.has(run.id)));
   const visible = new Set(snapshot.messages.map(message => message.id));
   const runIds = new Set(snapshot.runs.map(run => run.id));
 
@@ -208,7 +227,8 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
-            {!!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
+            {!user && message.runEnd ? <HyperBotRunEndText message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />
+              : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
             {user && <div className="hb-request-footer">
               <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
