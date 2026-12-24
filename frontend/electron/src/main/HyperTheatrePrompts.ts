@@ -49,7 +49,7 @@ const SDK_RULES = `# How the hyper module behaves
 - Canvas calls draw(ctx, { width, height, time, delta, colors, pointer }) on a cleared canvas, every frame while animate is true (the default). Use animate={false} for still pictures: it redraws when its props change. Draw with colors.accent, colors.ink and the other colors it hands you.
 - useCollection(key, { fields }) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
 - useStored(key, initial) works like useState and survives reloads; the initial value is never written. Derive totals and results while rendering; never store them.
-- useAttachments() gives { files, pick, url, blob } for files the person brings. files are { id, name, type, size }; recognise a file by the extension of its name, because type may be empty or generic. pick() opens the computer's file picker, keeps the chosen files with the app and resolves to the whole list. url(id, maxSize?) returns a data: URL, or undefined while it loads (the component re-renders when it arrives): show a placeholder until then. blob(id) resolves to a Blob, so text and CSV are await (await blob(id)).text(). Files cannot be renamed or removed.
+- Files the person brings live in useFiles(), the app's file library; FileDrop adds them. The Files rules below give every detail. Recognise a file by the extension of its name, because the type of a file added in the chat may be generic.
 - saveFile works only where this HyperTask can save: render a control that calls it only when can.saveFile is true, never a control that only shows an error. It resolves false when the person cancels. Apps cannot print, use the clipboard or open links: no Print, Copy or Share buttons.
 - useProjectTasks() returns { linked, loading, tasks }. Use it only when the input says linked is true, and handle linked false.
 - useNow(ms) re-renders every ms milliseconds and returns a Date, for clocks and countdowns. For a running timer keep the start time with useStored and compute the elapsed time from useNow.
@@ -112,13 +112,13 @@ function BookForm({ book, onSave, onDelete }: { book?: Book; onSave(value: Book)
 \`\`\`
 Files the person brings:
 \`\`\`tsx
-const { files, pick, url, blob } = useAttachments();
+const { files, url } = useFiles();
 const photos = files.filter(file => file.type.startsWith('image/'));
-<Button icon="image-plus" onClick={() => pick()}>Add photos</Button>
+<FileDrop accept="image/*" label="Add photos" />
 {photos.map(file => { const src = url(file.id, 1024); return src
   ? <img key={file.id} src={src} alt={file.name} className="w-full rounded-card object-cover" />
   : <div key={file.id} className="h-40 animate-pulse rounded-card bg-raised" />; })}
-{can.saveFile && photos[0] ? <Button icon="download" onClick={async () => { if (await saveFile(photos[0].name, await blob(photos[0].id))) toast('Saved'); }}>Save a copy</Button> : null}
+{can.saveFile && photos[0] ? <Button icon="download" onClick={() => saveFile(photos[0].name, photos[0])}>Save a copy</Button> : null}
 \`\`\`
 A tool that calculates:
 \`\`\`tsx
@@ -274,7 +274,7 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'empty-render': 'The app rendered nothing visible. Render <Stage> with a Hero and an Empty state even with no data.',
   'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
   'dropped-key': 'Saved data lives under that key. Keep reading it with the same hook, key and fields.',
-  'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useAttachments for files.',
+  'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useFiles for files.',
   'native-dialog': 'Use confirmAction(text) or toast(text) instead of confirm, alert or prompt.',
   timeout: 'The app never became ready. Remove infinite loops, state updates during render and awaits at start-up.',
   'overflow-x': 'Content is wider than the screen at 390px. Let rows wrap (Row, Grid, min-w-0, break-words).',

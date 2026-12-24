@@ -265,6 +265,25 @@ describe('drafts', () => {
 });
 
 describe('previews', () => {
+  it('show the draft under their own changes and never change it', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    const d = await lib.put(D, { name: 'd.txt', data: await upload('d') }, unlimited, draft);
+    const PD: HyperAppLibraryPlace = { saved, overlay: preview, preview: true, base: draft };
+    expect(await names(lib, PD)).toEqual(['a.txt', 'd.txt']);
+    expect(await read(lib, PD, d.id)).toBe('d');
+    await lib.rename(PD, d.id, 'p.txt');
+    expect(await read(lib, PD, d.id)).toBe('d');
+    await lib.delete(PD, a.id);
+    expect(await names(lib, PD)).toEqual(['p.txt']);
+    await lib.delete(PD, d.id);
+    expect(await names(lib, PD)).toEqual([]);
+    expect((await lib.restore(PD, d.id, unlimited)).name).toBe('p.txt');
+    expect(await names(lib, D)).toEqual(['a.txt', 'd.txt']);
+    expect(await read(lib, D, d.id)).toBe('d');
+    expect(await blobs(preview)).toBe(0);
+  });
+
   it('writes only to their own folder and stop at the preview limit', async () => {
     const lib = library(small);
     const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);

@@ -39,7 +39,7 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(blocks).toHaveLength(3);
     expect(text).not.toContain('<app name="Short name" subtitle="One line about what it does" icon="leaf" color="mint" world="garden">\n<file path="App.tsx">\nimport');
     // The two fragments become one component; every name they use is imported, as the prompt demands.
-    const fragments = `import { useStored, useAttachments, Stage, Button, Slider, Stat, CountUp, format, can, saveFile, toast } from 'hyper';
+    const fragments = `import { useStored, useFiles, FileDrop, Stage, Button, Slider, Stat, CountUp, format, can, saveFile, toast } from 'hyper';
 export default function App() {
   ${blocks[1]!.split('\n').filter(line => line.startsWith('const')).join('\n  ')}
   ${blocks[2]!.split('\n').filter(line => line.startsWith('const')).join('\n  ')}
@@ -54,6 +54,12 @@ export default function App() {
       expect(compiled.diagnostics).toEqual([]);
     }
   }, 30000);
+  it('teaches the file library, not the hidden attachment hook', () => {
+    const text = hyperTheatreSystemPrompt('en-US');
+    expect(text).not.toContain('useAttachments');
+    expect(text).not.toContain('cannot be renamed or removed');
+    expect(hyperTheatreFindingList([{ code: 'csp-violation', detail: 'x' }], {})).toContain('useFiles');
+  });
   it('keeps the request out of the prefix', () => {
     expect(hyperTheatreSystemPrompt('en-US')).not.toContain(input.request);
   });

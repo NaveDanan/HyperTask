@@ -170,6 +170,36 @@ it('stores dropped files that match accept and reports the stored ones', async (
   expect(overlay.toasts.some(toast => toast.text.includes('b.zip'))).toBe(true);
 });
 
+it('waits for the library to load before deciding where an id belongs', async () => {
+  const { files } = host();
+  const kept = { id: crypto.randomUUID(), name: 'kept.txt', type: 'text/plain', size: 4, createdAt: 0, modifiedAt: 0, data: new Blob(['kept']) };
+  files.push(kept);
+  const invoke = win.hyper.invoke;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  win.hyper.invoke = async (method: string, args: any) => { if (method === 'library.list') await gate; return invoke(method, args); };
+  await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+  expect(win.lib.ready).toBe(false);
+  const read = win.lib.blob(kept.id);
+  const renamed = win.lib.rename(kept.id, 'later.txt');
+  release();
+  expect(await (await read).text()).toBe('kept');
+  expect((await renamed).name).toBe('later.txt');
+});
+
+it('resolves a stored id given where a file is expected', async () => {
+  const { calls } = host();
+  await mount(hyper => { win.lib = hyper.useFiles(); win.saveFile = hyper.saveFile; return null; });
+  const file = await win.lib.add('kept', 'kept.txt');
+  expect(await win.saveFile('copy.txt', file.id)).toBe(true);
+  expect(calls.at(-1)).toEqual(['files.save', { name: 'copy.txt', id: file.id }]);
+  expect(await win.saveFile('chat.txt', 'chat-1')).toBe(true);
+  expect(await (calls.at(-1)![1].data as Blob).text()).toBe('hi');
+  // Other text is still saved as text.
+  expect(await win.saveFile('note.txt', 'just words')).toBe(true);
+  expect(await (calls.at(-1)![1].data as Blob).text()).toBe('just words');
+});
+
 it('saves a kept file by its id, and other data as a Blob', async () => {
   const { calls } = host();
   await mount(hyper => { win.lib = hyper.useFiles(); win.saveFile = hyper.saveFile; return null; });

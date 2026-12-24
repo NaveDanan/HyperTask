@@ -105,6 +105,11 @@ describe('hyperTheatreCompile', () => {
     expect(result.keys).toEqual(['rows']);
   });
 
+  it('sends records kept in a browser database to useTable', async () => {
+    const result = await compile({ 'App.tsx': "import Dexie from 'dexie';\nexport default function App() { return null; }\n" });
+    expect(result.diagnostics).toEqual([expect.objectContaining({ line: 1, message: expect.stringContaining('useTable') })]);
+  });
+
   it('reports invented exports, unknown components and disallowed packages on their own lines', async () => {
     const result = await compile({
       'App.tsx': [

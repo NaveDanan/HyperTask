@@ -71,7 +71,7 @@ export const hyperAppFiles = hyperAppContract({
     'Files (import from \'hyper\'):',
     '- `const { files, ready, add, replace, rename, remove, pick, blob, url } = useFiles()` is the app\'s file library. Files stay on this computer, survive restarts and are shared by every component that calls useFiles. Each file is `{id, name, type, size, modifiedAt, attached}`: type is a MIME type, size is in bytes, modifiedAt is in milliseconds.',
     '- Let people add files with `<FileDrop accept=".pdf,image/*" />` (drop or click). It stores the files itself; `onFiles(files)` gets the stored files. Children replace its default icon and text. For a button, call `pick({accept, multiple})` in its onClick.',
-    '- Keep anything large or binary as a file. Records in useCollection keep only the file id (`fileId: file.id`), never the bytes or a data URL.',
+    '- Keep anything large or binary as a file. Records keep only the file id (`fileId: file.id`), never the bytes or a data URL; blob, url and saveFile take that id.',
     '- `url(file.id, 400)` gives a source for `<img>`, `<audio>` and `<video>`: undefined until loaded, and maxSize shrinks images. For other types show an icon and the name. Read bytes with `await blob(file.id)`.',
     '- `add(data, name)` stores a Blob, File, file from useFiles, canvas, Uint8Array or text you made. Same names get " (2)".',
     '- `replace(id, {accept})` (or `replace(id)`) opens the chooser and swaps in the chosen file with its name; it resolves undefined when the person cancels or picks a type accept does not allow. `replace(id, data, name?)` swaps in data you have. The id stays; type and size follow the new data; the name stays unless one is given.',
@@ -93,7 +93,7 @@ export const hyperAppFiles = hyperAppContract({
   packageHints: [
     [/^file-saver$|^downloadjs$|^js-file-download$/, "Use saveFile(name, data) from 'hyper'."],
     [/^react-dropzone$|^react-dropzone-uploader$|^filepond$|^react-filepond$|^uppy$|^@uppy\//, "Use <FileDrop /> and useFiles() from 'hyper'."],
-    [/^idb$|^idb-keyval$|^localforage$|^dexie$/, "Keep files with useFiles() and records with useCollection() from 'hyper'."],
+    [/^idb$|^idb-keyval$|^localforage$|^dexie$/, "Keep files with useFiles() and records with useTable() from 'hyper'."],
   ],
   mock: {
     'files.save': args => ({ saved: true, name: String(args?.name ?? 'file') }),

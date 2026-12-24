@@ -104,7 +104,23 @@ function failed(error: unknown, fallback: Key = 'libraryFailed'): Error {
   else if (!hyperInvokeToast(error)) hyperToast(text(fallback), { tone: 'danger' });
   return error instanceof Error && 'code' in error ? error : failure(code);
 }
-const readOnly = (id: string) => library.files.some(file => file.id === id) ? undefined : failure('attachedReadOnly');
+/** Waits for the first list of the library, so a kept file is never taken for a chat attachment while it loads. */
+async function loaded() {
+  start();
+  if (!library.ready) await refresh();
+}
+const readOnly = async (id: string) => { await loaded(); return library.files.some(file => file.id === id) ? undefined : failure('attachedReadOnly'); };
+/** A kept file or a chat attachment named by its id, where a file was expected (a record keeps only `fileId`). */
+async function known(value: unknown): Promise<HyperFile | undefined> {
+  if (typeof value !== 'string' || !value || value.length > 200 || /^(data|blob):/.test(value)) return undefined;
+  await loaded();
+  const kept = library.files.find(file => file.id === value);
+  if (kept) return kept;
+  const list = (window as unknown as { hyper?: { files?: { list?: () => Promise<unknown> } } }).hyper?.files?.list;
+  const attached = await Promise.resolve(list?.()).catch(() => undefined);
+  const found = Array.isArray(attached) ? attached.find(item => isHyperFile(item) && item.id === value) : undefined;
+  return found ? { id: found.id, name: found.name, type: String(found.type ?? ''), size: Number(found.size) || 0, attached: true } : undefined;
+}
 
 const DEFAULT_NAMES: Record<string, string> = { 'image/png': 'image.png', 'image/jpeg': 'image.jpg', 'image/webp': 'image.webp', 'text/plain': 'notes.txt', 'text/csv': 'table.csv', 'application/json': 'data.json', 'application/pdf': 'document.pdf' };
 const nameFor = (data: unknown, blob: Blob) => typeof File !== 'undefined' && data instanceof File && data.name ? data.name
@@ -122,7 +138,7 @@ async function addFile(data: unknown, name?: string): Promise<HyperFile> {
 }
 /** Swaps the bytes of a kept file. Without data it opens the chooser (undefined when cancelled) and takes the chosen name. */
 async function replaceFile(id: string, data?: unknown, name?: string): Promise<HyperFile | undefined> {
-  const refused = readOnly(id);
+  const refused = await readOnly(id);
   if (refused) throw failed(refused);
   // `replace(id)` or `replace(id, {accept})`: the person chooses the new version.
   const options = data && typeof data === 'object' && !isHyperFile(data) && Object.getPrototypeOf(data) === Object.prototype ? data as { accept?: string } : undefined;
@@ -145,7 +161,7 @@ async function replaceFile(id: string, data?: unknown, name?: string): Promise<H
   } catch (error) { throw failed(error); }
 }
 async function renameFile(id: string, name: string): Promise<HyperFile> {
-  const refused = readOnly(id);
+  const refused = await readOnly(id);
   if (refused) throw failed(refused);
   try {
     const file = asFile(await hyperInvoke('library.rename', { id, name: cleanName(name) }));
@@ -158,7 +174,7 @@ async function restoreFile(id: string) {
   try { const file = asFile(await hyperInvoke('library.restore', { id })); if (file) upsert(file); } catch (error) { failed(error); }
 }
 async function removeFile(id: string): Promise<void> {
-  const refused = readOnly(id);
+  const refused = await readOnly(id);
   if (refused) throw failed(refused);
   const gone = library.files.find(file => file.id === id)!;
   try { await hyperInvoke('library.delete', { id }); } catch (error) { throw failed(error); }
@@ -166,6 +182,7 @@ async function removeFile(id: string): Promise<void> {
   hyperToast(`${text('removed')} ${gone.name}`, { undo: () => void restoreFile(id) });
 }
 async function fileBlob(id: string): Promise<Blob> {
+  await loaded();
   if (!library.files.some(file => file.id === id)) return hyperReadBlob(id);
   const value = await hyperInvoke<{ data?: unknown }>('library.get', { id }).catch(error => { throw failed(error); });
   if (!(value?.data instanceof Blob)) throw failed(failure('notFound'));
@@ -353,8 +370,10 @@ export function FileDrop({ accept, multiple = true, label, hint, onFiles, childr
  * the same sources as `saveFile`.
  */
 export async function hyperFileBlob(source: unknown, name = ''): Promise<Blob> {
+  source = await known(source) ?? source;
   if (isHyperFile(source)) {
-    if (source.attached === false || library.files.some(file => file.id === source.id)) {
+    if (source.attached !== false) await loaded();
+    if (source.attached === false || library.files.some(file => file.id === (source as HyperFile).id)) {
       const result = await hyperInvoke<{ data?: unknown }>('library.get', { id: source.id });
       if (!(result?.data instanceof Blob)) throw failure('notFound');
       return result.data;
@@ -369,8 +388,10 @@ export async function hyperSaveFile(name: unknown, data: unknown): Promise<boole
   const fileName = cleanName(name);
   try {
     // A file the app keeps goes straight from its library to the chosen place.
-    const kept = isHyperFile(data) && (data.attached === false || library.files.some(file => file.id === data.id));
-    const args = kept ? { name: fileName, id: data.id } : { name: fileName, data: await hyperFileBlob(data, fileName) };
+    const source = await known(data) ?? data;
+    if (isHyperFile(source) && source.attached !== false) await loaded();
+    const kept = isHyperFile(source) && (source.attached === false || library.files.some(file => file.id === source.id)) ? source : undefined;
+    const args = kept ? { name: fileName, id: kept.id } : { name: fileName, data: await hyperFileBlob(source, fileName) };
     const result = await hyperInvoke<{ saved?: unknown; name?: unknown } | null>('files.save', args);
     if (!result?.saved) return false;
     hyperToast(`${text('saved')} ${typeof result.name === 'string' && result.name ? result.name : fileName}`);

@@ -119,7 +119,7 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
   function placeOf(call: HyperAppCall): HyperAppLibraryPlace {
     if (call.mode === 'saved') return { saved: savedOf(call) };
     if (call.mode === 'draft') return { saved: savedOf(call), overlay: draftOf(call) };
-    return { saved: savedOf(call), overlay: path.join(call.tmp, 'files'), preview: true };
+    return { saved: savedOf(call), overlay: path.join(call.tmp, 'files'), preview: true, base: draftOf(call) };
   }
   /** Other capabilities' bytes (a database, ...): the quota counts everything the app keeps. */
   const others = async (call: HyperAppCall) => Math.max(0, (await call.usage()) - await library.savedBytes(savedOf(call)));

@@ -286,6 +286,16 @@ describe('the file library through the host', () => {
     expect(events.filter(event => event.type === 'ask')).toHaveLength(1);
   });
 
+  it('shows the draft files in a preview while a change builds', async () => {
+    const { open, call, value } = setup();
+    const session = await open();
+    await value(call(session, 'draft', 'library.put', { name: 'draft.txt' }, 'd'));
+    const preview = await open();
+    expect(names(await value(call(preview, 'preview', 'library.list', {})))).toEqual(['draft.txt']);
+    await value(call(preview, 'preview', 'library.put', { name: 'preview.txt' }, 'p'));
+    expect(names(await value(call(session, 'draft', 'library.list', {})))).toEqual(['draft.txt']);
+  });
+
   it('asks for more storage when a saved file fits alone but not with the draft that Save app will apply', async () => {
     const { open, call, value } = setup();
     const session = await open();

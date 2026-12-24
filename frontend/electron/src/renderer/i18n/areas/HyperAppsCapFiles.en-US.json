@@ -8,7 +8,7 @@
         "askBody": "It has used the 500 MB every app may keep on this computer. Allow it to keep up to 5 GB? Its files stay on this computer.",
         "askUsed": "With this file",
         "allowLarge": "Allow up to 5 GB",
-        "summary": "Files: {count} · {used} of {quota}",
+        "summary": "Files: {count} · {used}. The app may keep up to {quota} on this computer, everything it stores counted together.",
         "file": "{name}",
         "saveCopy": "Save a copy…",
         "delete": "Delete",
