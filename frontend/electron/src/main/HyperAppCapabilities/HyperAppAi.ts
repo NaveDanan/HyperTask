@@ -191,11 +191,13 @@ export class HyperAppAiBudget {
 
 /* ----------------------------------------------------------------------------------------------------------- Images */
 
+/**
+ * The SDK always sends JPEG. Only JPEG and PNG, which every model that reads images accepts: an endpoint refusing another
+ * format would look to the engine like a model without vision, for every app using that model.
+ */
 const IMAGE_TYPES: [string, (bytes: Uint8Array) => boolean][] = [
   ['image/png', b => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47],
   ['image/jpeg', b => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
-  ['image/gif', b => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38],
-  ['image/webp', b => String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP'],
 ];
 /** A staged image as a data: URL, typed by its bytes (never by what the app said). */
 export async function hyperAppAiImage(bytes: HyperAppBytes): Promise<string> {

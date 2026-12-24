@@ -291,6 +291,8 @@ describe('ai.run through the host', () => {
     expect(await first).toMatchObject({ ok: true, value: 'A dot' });
     expect(fetched[0]!.body.messages.at(-1).content[1]).toEqual({ type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from(png).toString('base64')}` } });
     expect(await withImage(await put(new TextEncoder().encode('<svg/>'), 'image/png'))).toEqual({ ok: false, error: 'unsupportedImage' });
+    // Not a GIF either: an endpoint refusing the format would read as a model without vision for every app.
+    expect(await withImage(await put(new TextEncoder().encode('GIF89a'), 'image/gif'))).toEqual({ ok: false, error: 'unsupportedImage' });
     expect(fetched).toHaveLength(1);
     // A file inside `input` would reach the model as a path on this computer: files go only in `images`.
     expect(await op({ op: 'call', session, id: randomUUID(), mode: 'saved', method: 'ai.run', args: { prompt: 'Hi', input: { file: null } },
