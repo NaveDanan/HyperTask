@@ -30,6 +30,9 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(text).toContain('only through what the hyper module exports, as the capability rules below describe');
     // Stays true as capabilities land: no list of today's capabilities in the general rules.
     expect(text).not.toMatch(/today saveFile|Apps cannot print/);
+    // Escapes the model should write stay escapes: no invisible or control characters in the prompt itself.
+    expect(text).not.toMatch(/[\uFEFF\r]/);
+    expect(text).toContain("A CSV you build starts with '\\uFEFF', ends rows with '\\r\\n',");
     // A web address goes through request() from 'hyper'; every other way out stays closed.
     expect(hyperAppPromptRules()).toContain('request(url, options)');
     expect(text).toContain("a web address is reached only by passing it to request() from 'hyper'. No fetch, XMLHttpRequest, WebSocket or EventSource, no external images, fonts or stylesheets");

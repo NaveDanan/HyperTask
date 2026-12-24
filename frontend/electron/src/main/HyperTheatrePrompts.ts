@@ -60,7 +60,7 @@ const SDK_RULES = `# How the hyper module behaves
 - SVG art takes theme colours through classes (fill-accent, stroke-line) or currentColor; Canvas through the colors it hands you; other code reads getComputedStyle(document.documentElement).getPropertyValue('--hy-accent'). Photos and exported images keep their own colours.
 - A paper or document preview that must stay white in dark mode sets style={{ '--hy-surface': '#fff', '--hy-ink': '#1c1c1c', '--hy-muted': '#5c5c5c', '--hy-line': '#dddddd' }} on its container (bg-white means bg-surface here).
 - Money is computed in whole cents: Math.round(Number((quantity * price * 100).toPrecision(12))); round tax once on the cents subtotal; show format.currency(cents / 100).
-- A CSV you build starts with '\uFEFF', ends rows with '\r\n', quotes every cell (doubling inner quotes) and puts ' before a cell that starts with =, +, -, @, a tab or a carriage return.`;
+- A CSV you build starts with '\\uFEFF', ends rows with '\\r\\n', quotes every cell (doubling inner quotes) and puts ' before a cell that starts with =, +, -, @, a tab or a carriage return.`;
 
 /** Rules of the capabilities the host serves (saving files today), from their contracts. */
 const CAPABILITY_RULES = hyperAppPromptRules();
