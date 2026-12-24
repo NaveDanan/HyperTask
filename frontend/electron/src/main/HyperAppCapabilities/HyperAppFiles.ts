@@ -222,7 +222,11 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
       }),
     },
     // The app's windows list their files again: after Save app or Cancel the frame may stay as it is.
-    commit: app => library.commit(savedOf(app), draftOf(app)).then(() => notify(app)),
+    commit: async app => {
+      const large = (await grants.read(app.dir))[HYPER_APP_FILES_LARGE]?.state === 'allow';
+      await library.commit(savedOf(app), draftOf(app), large ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app);
+      notify(app);
+    },
     discard: app => library.discard(savedOf(app), draftOf(app)).then(() => notify(app)),
     dirty: app => library.dirty(draftOf(app)),
     forget: app => { confirming.delete(app.dir); return library.settle(savedOf(app)); },

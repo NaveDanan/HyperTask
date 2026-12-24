@@ -351,7 +351,7 @@ export class HyperAppLibrary {
    * Save app: applies the draft's changes to the saved files, then empties the draft. Safe to retry: a staged
    * blob already moved is found in the saved folder. Where the saved files changed meanwhile, the draft wins.
    */
-  commit(saved: string, overlayDir: string): Promise<void> {
+  commit(saved: string, overlayDir: string, quota = Number.POSITIVE_INFINITY): Promise<void> {
     return this.lock(saved, async () => {
       const overlay = await this.readOverlay(overlayDir);
       if (!Object.keys(overlay.files).length) return;
@@ -371,7 +371,14 @@ export class HyperAppLibrary {
         if (at < 0) index.files.push(entry);
         else { if (index.files[at].blob !== entry.blob) retire(index.files[at]); index.files[at] = entry; }
       }
+      // Versions kept for Undo expire, and stay within the quota (oldest go first), as on any saved write.
+      const cutoff = now - this.limits.restoreMs;
+      const dropped = index.trash.filter(file => file.deletedAt < cutoff);
+      index.trash = index.trash.filter(file => file.deletedAt >= cutoff).sort((a, b) => a.deletedAt - b.deletedAt);
+      while (index.trash.length && sum(index.files) + sum(index.trash) > quota) dropped.push(index.trash.shift()!);
       await this.writeIndex(saved, index);
+      const used = new Set([...index.files, ...index.trash].map(file => file.blob));
+      for (const file of dropped) if (!used.has(file.blob)) await remove(path.join(saved, 'blobs', file.blob));
       // The saved files are final now; the core removes the draft folder next, so a failure here changes nothing.
       await this.writeOverlay(overlayDir, emptyOverlay()).catch(() => {});
     });

@@ -228,6 +228,19 @@ describe('drafts', () => {
     expect(await names(lib, S)).toEqual(['a.txt']);
   });
 
+  it('keeps the versions Save app replaced within the quota', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('1234') }, unlimited);
+    for (const next of ['5678', 'abcd', 'efgh']) {
+      clock++;
+      await lib.put(D, { data: await upload(next), replaceId: a.id }, unlimited, draft);
+      await lib.commit(saved, draft, 10);
+    }
+    // 4 live bytes leave room for one 4-byte version kept for Undo; older ones are gone, bytes included.
+    expect(await read(lib, S, a.id)).toBe('efgh');
+    expect(await blobs(saved)).toBe(2);
+  });
+
   it('never changes the saved index from a draft', async () => {
     const lib = library();
     const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
