@@ -40,7 +40,10 @@ export const HyperBotCreateFile = variants.refine(file => hyperBotFileExtension(
   'The file name must end with the selected format.');
 type CreateFile = z.infer<typeof HyperBotCreateFile>;
 
-async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blocks']) {
+/** Who the file says made it; the library's own default is "Un-named". */
+export interface HyperBotGenerateOptions { author?: string }
+
+async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blocks'], author: string) {
   const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun } = await import('docx');
   const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
   // Word proofs Hebrew as Hebrew only in a right-to-left run; a mostly Hebrew paragraph reads right to left.
@@ -64,7 +67,7 @@ async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blo
       })) })];
     }
   });
-  return Packer.toBuffer(new Document({ sections: [{ children }] }));
+  return Packer.toBuffer(new Document({ creator: author, lastModifiedBy: author, sections: [{ children }] }));
 }
 
 async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sheets']) {
@@ -153,9 +156,9 @@ async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }
   return singleParagraphProperties(bytes);
 }
 
-export async function hyperBotGenerateFile(input: CreateFile): Promise<{ bytes: Buffer; type: HyperBotFileType }> {
+export async function hyperBotGenerateFile(input: CreateFile, options: HyperBotGenerateOptions = {}): Promise<{ bytes: Buffer; type: HyperBotFileType }> {
   switch (input.format) {
-    case 'docx': return { bytes: await generateWord(input.blocks), type: input.format };
+    case 'docx': return { bytes: await generateWord(input.blocks, options.author?.trim() || 'HyperTask'), type: input.format };
     case 'xlsx': return { bytes: await generateExcel(input.sheets), type: input.format };
     case 'pptx': return { bytes: await generatePowerPoint(input.slides), type: input.format };
     default: {

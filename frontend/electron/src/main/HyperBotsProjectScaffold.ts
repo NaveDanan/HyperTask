@@ -185,7 +185,7 @@ export interface HyperBotsScaffoldDeps {
   };
 }
 /** Runtime options of the approved call: a local bot chat passes the bot, which starter files need. */
-export type HyperBotsScaffoldRunOptions = { botId?: string; beforeFileWrite?: () => void };
+export type HyperBotsScaffoldRunOptions = { botId?: string; botName?: string; beforeFileWrite?: () => void };
 
 type BaseResult = { created: boolean; partial?: boolean; projectId?: string; name?: string; views?: { viewId: string; kind: string }[]; homepage?: { documentId: string; mode: HyperDocumentMode } } & Record<string, unknown>;
 /** A page that exists but whose step after the create did not finish. */
@@ -234,7 +234,7 @@ async function prepare(input: HyperBotsScaffoldInput, deps: HyperBotsScaffoldDep
     for (const raw of input.files) {
       const file = HyperBotCreateFile.parse(raw);
       try {
-        const { bytes, type } = await hyperBotGenerateFile(file);
+        const { bytes, type } = await hyperBotGenerateFile(file, { author: options.botName });
         await hyperBotValidateDocument(file.name, bytes, signal);
         files.push({ name: file.name, bytes, type });
       } catch (error) {

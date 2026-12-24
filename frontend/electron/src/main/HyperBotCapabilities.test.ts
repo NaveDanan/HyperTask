@@ -1621,3 +1621,40 @@ it('gives a fresh install\'s default bots the template tools wherever they start
     expect(hyperBotsToolPolicy(settings, bot, 'bot_artifact_template_create', { newFilesOnly: true })).toBe('ask');
   }
 });
+
+it('signs a Word file a bot creates with the bot name and the current date, not the library placeholders (ledger N34)', async () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'tool_0', type: 'function', function: {
+      name: 'bot_create_file', arguments: JSON.stringify({ format: 'docx', name: 'letter.docx', destination: 'bot', blocks: [{ type: 'paragraph', text: 'Dear Dana,' }] }),
+    } }] }, finishReason: 'tool_calls' })
+    .mockResolvedValue(reply('Saved.'));
+  const runtime = new HyperBotsRuntime({
+    store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model',
+  });
+  await runtime.post({ roomId: 'dm-scout', text: 'Write a letter to Dana.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  const pending = runtime.snapshot('dm-scout').approvals.find(row => row.status === 'pending');
+  if (pending) {
+    runtime.decide(pending.id, true);
+    await runtime.idle();
+  }
+  expect(runtime.snapshot('dm-scout').approvals.find(row => row.tool === 'bot_create_file')).toMatchObject({ status: 'done' });
+
+  const core = await (await JSZip.loadAsync(workspace.readInScope({ kind: 'bot', botId: 'scout' }, 'letter.docx'))).file('docProps/core.xml')!.async('string');
+  const name = runtime.settings().bots.find(bot => bot.id === 'scout')!.name;
+  expect(core).toContain(`<dc:creator>${name}</dc:creator>`);
+  expect(core).toContain(`<cp:lastModifiedBy>${name}</cp:lastModifiedBy>`);
+  expect(core).not.toContain('Un-named');
+  expect(core).toMatch(new RegExp(`<dcterms:created[^>]*>${new Date().getUTCFullYear()}-`));
+  await runtime.stop();
+});
+
+it('names HyperTask as the author when no bot name is known', async () => {
+  const { bytes: docx } = await hyperBotGenerateFile({ format: 'docx', name: 'plain.docx', blocks: [{ type: 'paragraph', text: 'Hi' }] });
+  const core = await (await JSZip.loadAsync(docx)).file('docProps/core.xml')!.async('string');
+  expect(core).toContain('<dc:creator>HyperTask</dc:creator>');
+  expect(core).not.toContain('Un-named');
+});
