@@ -45,7 +45,17 @@ const splitId = (id: string) => { const [viewId, rowId] = id.split(':'); return 
  */
 interface Plan {
   index: number; change: HyperAppDataChange; fingerprint: string; viewId?: string; rowId?: string; path?: string;
-  status?: string; byName?: boolean; newCalendar?: boolean; write: Record<string, unknown>;
+  status?: string; byName?: boolean; newCalendar?: boolean; before?: string; write: Record<string, unknown>;
+}
+
+/**
+ * What an edit replaces, as the task has it now: its title, description and status, only those the change sets (kept
+ * in main, never given to the app). null when the task is gone.
+ */
+async function current(backend: HyperAppDataBackend, viewId: string, rowId: string, change: { title?: string; description?: string; status?: string }, signal: AbortSignal) {
+  const task = (await backend.tasks.search({ viewId, rowId }, signal, undefined, true)).tasks.find(item => item.rowId === rowId);
+  if (!task) return null;
+  return JSON.stringify([change.title !== undefined ? task.title : null, change.description !== undefined ? task.description : null, change.status !== undefined ? task.status ?? null : null]);
 }
 interface Prepared { plans: Plan[]; failed: { index: number; error: string }[] }
 
@@ -98,10 +108,12 @@ function destinationCache(backend: HyperAppDataBackend, signal: AbortSignal) {
  * General had no Kanban yet (`byName`), its default field and columns had no ids, so names are compared.
  */
 function statusSignature(destination: HyperAppDataDestination, written: string | undefined, byName: boolean) {
-  const id = (item: { id: string; name: string } | undefined) => item ? (byName ? 'name:' + item.name : item.id) : null;
+  const id = (item: { id: string; name: string } | undefined) => item ? [byName ? '' : item.id, item.name] : null;
   const cleared = written !== undefined && statusKey(written) === 'nostatus';
-  const option = written === undefined || cleared ? undefined : destination.options.find(item => item.name === written);
-  return JSON.stringify([id(destination.field), cleared ? 'clear' : written === undefined ? null : option ? id(option) : 'missing']);
+  // Matched as HyperBotsProjectTasks matches it, so the option compared is the one it would pick.
+  const option = written === undefined || cleared ? undefined : destination.options.find(item => statusKey(item.name) === statusKey(written));
+  // With no status written, a column HyperTask would now pick by itself (a new To Do) is a change too.
+  return JSON.stringify([id(destination.field), cleared ? 'clear' : written === undefined ? (destination.todo ? 'default' : null) : option ? id(option) : 'missing']);
 }
 
 /** The data capability with its HyperTask side; `backend` is replaced in tests. */
@@ -289,6 +301,8 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           if (change.projectId && !viewId) throw new HyperAppError('notFound');
           const calendar = await destinations(viewId, 'calendar');
           if (calendar.filtered) throw new HyperAppError('filtered');
+          // A new event is a row of the calendar's table: when that table has a To Do column, HyperTask puts it there.
+          const implicit = calendar.field && calendar.todo;
           const allDay = change.allDay ?? false;
           // The end is fixed here (one hour later, or the same day), so the card shows the end that is stored. createEvent
           // stores an all-day end that falls on a later midnight as its last day; the card shows that day.
@@ -300,8 +314,12 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           rows.push({ label: key('row.newEvent', { to: to.shown }), value: change.title });
           if (allDay) rows.push({ label: key('field.day'), value: when(shown.start, true) + (Date.parse(shown.end) > Date.parse(shown.start) ? ' – ' + when(shown.end, true) : '') });
           else rows.push({ label: key('field.start'), value: when(shown.start, false) }, { label: key('field.end'), value: when(shown.end, false) });
+          if (implicit) rows.push({ label: key('field.status' + (statusKey(calendar.field!.name) !== 'status' ? 'In' : ''), statusKey(calendar.field!.name) !== 'status' ? { name: calendar.field!.name } : undefined), value: implicit });
           if (change.description) rows.push({ label: key('field.description'), value: change.description });
-          plans.push({ index, change, fingerprint: binding.fingerprint, viewId, path: to.path, newCalendar: !viewId && !!calendar.missing, write: { ...(viewId ? { viewId } : {}), ...event } });
+          plans.push({
+            index, change, fingerprint: binding.fingerprint, viewId, path: to.path, newCalendar: !viewId && !!calendar.missing,
+            status: statusSignature(calendar, implicit || undefined, !!calendar.missing), byName: !!calendar.missing, write: { ...(viewId ? { viewId } : {}), ...event },
+          });
         } else if (change.type === 'task.create') {
           const viewId = change.projectId ? (await project(change.projectId)).tasks[0] : undefined;
           if (change.projectId && !viewId) throw new HyperAppError('notFound');
@@ -319,12 +337,14 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           const write = { viewId, rowId, ...(change.title !== undefined ? { title: change.title } : {}), ...(change.description !== undefined ? { description: change.description } : {}), ...(status.write !== undefined ? { status: status.write } : {}) };
           const binding = await backend.tasks.bind(write, signal);
           const existing = binding.card?.find(row => row.label === 'Existing task')?.value ?? '';
+          const before = await current(backend, viewId, rowId, change, signal);
+          if (before === null) throw new HyperAppError('notFound');
           const to = await where(viewId, binding.destination);
           rows.push({ label: key('row.editTask', { to: to.shown }), value: existing });
           if (change.title !== undefined) rows.push({ label: key('field.newTitle'), value: change.title });
           rows.push(...status.rows);
           if (change.description !== undefined) rows.push(change.description ? { label: key('field.description'), value: change.description } : { label: key('field.descriptionCleared'), value: '—' });
-          plans.push({ index, change, fingerprint: binding.fingerprint, viewId, rowId, path: to.path, status: status.check, byName: status.byName, write });
+          plans.push({ index, change, fingerprint: binding.fingerprint, viewId, rowId, path: to.path, status: status.check, byName: status.byName, before, write });
         }
       } catch (error) {
         failed.push({ index, error: error instanceof HyperBotsToolError && error.kind === 'refused' ? 'notFound' : changeError(error, signal) });
@@ -351,9 +371,14 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
   async function unchanged(backend: HyperAppDataBackend, item: Plan, viewId: string | undefined, signal: AbortSignal) {
     if (viewId && item.viewId && (await viewPaths(backend, signal)).get(viewId) !== item.path) throw new HyperAppError('changed');
     if (item.change.type === 'event.create') {
-      if ((await backend.destination(viewId, 'calendar', signal)).filtered) throw new HyperAppError('filtered');
+      const now = await backend.destination(viewId, 'calendar', signal);
+      if (now.filtered) throw new HyperAppError('filtered');
+      if (statusSignature(now, now.field && now.todo || undefined, item.byName ?? false) !== item.status) throw new HyperAppError('changed');
       return;
     }
+    // An edit replaces only what the card showed it replacing: a title, description or status someone changed since
+    // stays, and this change is not made.
+    if (item.change.type === 'task.update' && await current(backend, viewId!, item.rowId!, item.change, signal) !== item.before) throw new HyperAppError('changed');
     if (item.status === undefined) return;
     const now = await backend.destination(viewId, 'tasks', signal);
     if (item.change.type === 'task.create' && now.filtered) throw new HyperAppError('filtered');
@@ -366,36 +391,37 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
     const signal = call.signal, applied: { index: number; id: string }[] = [], failed = [...prepared.failed];
     const kinds = new Set<HyperAppDataKind>();
     // General's calendar, when the first event of this write made it: later General events go to it by id, since the
-    // binding they were shown with named it before it existed.
-    let generalCalendar: string | undefined;
+    // binding they were shown with named it before it existed. It is bound once, right after it is made, so a later
+    // change to it (its name, place or date field) fails those events.
+    let generalCalendar: { viewId: string; fingerprint: string } | undefined;
     try {
       for (const item of prepared.plans) {
         signal.throwIfAborted();
         try {
           if (item.change.type === 'event.create') {
             let write = item.write, fingerprint = item.fingerprint;
-            if (item.newCalendar && generalCalendar) {
-              write = { ...write, viewId: generalCalendar };
-              fingerprint = (await backend.tasks.bindEvent(write as Parameters<HyperAppDataBackend['tasks']['bindEvent']>[0], signal)).fingerprint;
-            }
+            if (item.newCalendar && generalCalendar) ({ fingerprint } = generalCalendar), write = { ...write, viewId: generalCalendar.viewId };
             await unchanged(backend, item, write.viewId as string | undefined, signal);
+            kinds.add('events');
             const saved = await backend.tasks.createEvent(write as Parameters<HyperAppDataBackend['tasks']['createEvent']>[0], signal, fingerprint);
-            if (item.newCalendar) generalCalendar ??= saved.viewId;
-            applied.push({ index: item.index, id: saved.viewId + ':' + saved.event.rowId }); kinds.add('events');
+            if (item.newCalendar && !generalCalendar) {
+              generalCalendar = { viewId: saved.viewId, fingerprint: (await backend.tasks.bindEvent({ viewId: saved.viewId }, signal)).fingerprint };
+            }
+            applied.push({ index: item.index, id: saved.viewId + ':' + saved.event.rowId });
           } else if (item.change.type === 'task.create') {
             await unchanged(backend, item, item.viewId, signal);
+            // Lists read again whenever a write was sent, even if it never answered (it may have been made).
+            kinds.add('tasks');
             const saved = await backend.tasks.create(item.write as Parameters<HyperAppDataBackend['tasks']['create']>[0], signal, item.fingerprint);
-            applied.push({ index: item.index, id: saved.viewId + ':' + saved.task.rowId }); kinds.add('tasks');
+            applied.push({ index: item.index, id: saved.viewId + ':' + saved.task.rowId });
           } else {
             await unchanged(backend, item, item.viewId, signal);
+            kinds.add('tasks');
             await backend.tasks.update(item.write as Parameters<HyperAppDataBackend['tasks']['update']>[0], signal, item.fingerprint);
-            applied.push({ index: item.index, id: item.viewId + ':' + item.rowId }); kinds.add('tasks');
+            applied.push({ index: item.index, id: item.viewId + ':' + item.rowId });
           }
         } catch (error) {
-          const code = changeError(error, signal);
-          // An uncertain write may have been made: the app's lists read again.
-          if (code === 'unconfirmed') kinds.add(item.change.type === 'event.create' ? 'events' : 'tasks');
-          failed.push({ index: item.index, error: code });
+          failed.push({ index: item.index, error: changeError(error, signal) });
         }
       }
     } finally {

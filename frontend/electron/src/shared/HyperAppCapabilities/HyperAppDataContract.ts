@@ -11,10 +11,11 @@ export const HYPER_APP_DATA_BATCH = 25;
 export const HYPER_APP_DATA_WRITE_GESTURE_MS = 300_000;
 
 // Text the card shows exactly as it is written: no control or direction characters that could make the card read
-// differently from the stored text, and no coworker mention markup (`@[Name](mailto:...)`), which would tag someone.
+// differently from the stored text, and no coworker mention markup (`@[Name](mailto:...)`), which would tag someone:
+// any `@[` is refused, so escaped forms of the markup are too (the SDK writes `@ [`).
 const HIDDEN = /[\p{Cc}\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]/u;
 const HIDDEN_KEEP_LINES = /[\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]|(?![\t\n\r])\p{Cc}/u;
-const MENTION = /@\[[^\]]*\]\(mailto:/i;
+const MENTION = /@\[/;
 const line = (max: number) => z.string().trim().min(1).max(max).refine(value => !HIDDEN.test(value) && !MENTION.test(value), 'plainText');
 const block = (max: number) => z.string().max(max).refine(value => !HIDDEN_KEEP_LINES.test(value) && !MENTION.test(value), 'plainText');
 const id = z.string().min(1).max(300).regex(/^[\w-]+(?::[\w-]+)?$/);

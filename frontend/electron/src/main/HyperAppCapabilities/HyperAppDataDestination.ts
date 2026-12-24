@@ -45,14 +45,14 @@ const todoOf = (list: { name: string }[]) => list.find(option => TODO.includes(h
 /**
  * Reads a task view (General's Kanban when `viewId` is absent) the way HyperBotsProjectTasks picks its status field:
  * a Gantt's colour field when it holds statuses, else the grouping single select, else a single select named Status.
- * A calendar (General's when `viewId` is absent) is read for its filters only.
+ * A calendar (General's when `viewId` is absent) is read the same way: a new event is a row of its table, and gets
+ * that table's To Do column when it has one.
  */
 export async function hyperAppDataDestination(core: Pick<HyperBotsProjectCore, 'read' | 'write' | 'writeVoid'>, viewId: string | undefined, kind: 'tasks' | 'calendar' = 'tasks'): Promise<HyperAppDataDestination> {
   const id = viewId ?? (await core.read('GetAllViews', RepeatedViewPBSchema)).items.find(view => kind === 'calendar' ? hyperIsGeneralCalendar(view) : hyperTaskViewKind(view) === 'general')?.id;
   if (!id) return kind === 'calendar' ? { options: [], filtered: false, missing: true } : { ...DEFAULT_BOARD, todo: 'To Do', filtered: false, missing: true };
   const settings = await core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, { value: id });
   const filtered = !!settings.filters?.items.length;
-  if (kind === 'calendar') return { options: [], filtered };
   const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: id });
   const [fields, groups] = await Promise.all([
     core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, { viewId: id }).then(reply => reply.items),
@@ -60,7 +60,7 @@ export async function hyperAppDataDestination(core: Pick<HyperBotsProjectCore, '
   ]);
   const byId = (fieldId: string | null | undefined) => fields.find(field => field.id === fieldId);
   let status: FieldPB | undefined;
-  if (hyperTaskViewKind(view) === 'gantt') {
+  if (kind === 'tasks' && hyperTaskViewKind(view) === 'gantt') {
     const database = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: id });
     const color = byId((await new HyperBotsGanttTasks(core, view, fields, database.rows.map(row => row.id)).config()).color_field_id);
     const requested = (hyperTaskViewExtra(view)?.hyper_gantt as { color_field_id?: unknown } | undefined)?.color_field_id;
