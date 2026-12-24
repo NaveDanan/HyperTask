@@ -77,7 +77,7 @@ export function hyperDbStore(type: HyperDbType, value: unknown): SQLInputValue |
       return fail('badValue');
     case 'number':
       if (typeof value === 'number') return Number.isFinite(value) ? value : fail('badValue');
-      if (typeof value === 'string') return value.trim() === '' ? null : NUMBER.test(value) ? Number(value) : fail('badValue');
+      if (typeof value === 'string') return value.trim() === '' ? null : NUMBER.test(value) && Number.isFinite(Number(value)) ? Number(value) : fail('badValue');
       return fail('badValue');
     case 'boolean':
       if (typeof value === 'boolean') return value ? 1 : 0;

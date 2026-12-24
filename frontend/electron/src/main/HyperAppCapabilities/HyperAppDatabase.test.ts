@@ -83,8 +83,8 @@ describe('the checker stand-in answers like the real database', () => {
     same('db.schema', { table: 'counters', fields: { seq: 'number' } });
     same('db.write', { table: 'counters', ops: [{ op: 'add', row: { id: 's1', seq: 44 } }, { op: 'add', row: { id: 's2', seq: 3 } }] });
     same('db.query', { table: 'counters', orderBy: '-createdAt' });
-    for (const bad of [{ amount: 'twelve' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
-      same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'z', ...bad } }] });
+    for (const bad of [{ amount: 'twelve' }, { amount: '1e999' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
+      expect(same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'z', ...bad } }] })).toHaveProperty('error');
     }
     same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'a' } }] });
     same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'big', title: 'x'.repeat(70_000) } }] });
