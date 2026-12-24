@@ -26,6 +26,7 @@ from artifact_runtime.common.hyper_office_direction import (
     hyper_direction_patches,
     hyper_direction_styles,
 )
+from artifact_runtime.common.hyper_office_validation import hyper_drawing_markup_errors
 from artifact_runtime.errors import ArtifactError
 
 _WORD = {
@@ -271,6 +272,14 @@ def _replace_xml(
 
 def hyper_write_office_package(source: Path, target: Path, changes: dict[str, bytes]) -> dict:
     """Publish atomically, retaining ZIP entry metadata, order and all untouched part bytes."""
+    invalid = [error for name, data in changes.items() for error in hyper_drawing_markup_errors(name, data)]
+    if invalid:
+        # Never publish a deck PowerPoint refuses to open.
+        raise ArtifactError(
+            "The edit would write slide markup PowerPoint cannot open; no file was written.",
+            code="invalid_office_xml",
+            details={"errors": invalid[:5]},
+        )
     ensure_parent(target)
     fd, filename = tempfile.mkstemp(prefix="hyper-office-", suffix=target.suffix, dir=target.parent)
     os.close(fd)

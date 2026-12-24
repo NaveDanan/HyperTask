@@ -278,6 +278,29 @@ it('bounds concurrent independent draft batches and joins them before applying t
  } finally {fs.rmSync(directory,{recursive:true,force:true});}
 });
 
+// H2 in docs/HYPER_BOT_FAILURES.md: a copy that only another program could render is never published or reworded.
+it('stops at once when the copy renders only in another program than the original',async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-render-test-'));
+ try {
+  const bridge=new HyperArtifactBridge();
+  const text='Inspection evidence records component acceptance and manufacturing observations.';
+  const sourceBlocks=[{id:'b1',part:'ppt/slides/slide1.xml',index:0,text,characters:text.length,body:true}];
+  let checks=0;
+  vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+   let data:Record<string,unknown>={ok:true};
+   if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:sourceBlocks};
+   if(args[1]==='check-layout'){checks++;data={ok:false,issues:[{type:'render',error:'The original rendered with microsoft-office but the copy only with libreoffice.'}]};}
+   return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+  });
+  const complete=vi.fn(async(_system:string,user:string)=>{
+   const request=JSON.parse(user) as {blocks:Array<{id:string}>};
+   return JSON.stringify(Object.fromEntries(request.blocks.map(block=>[block.id,['Each component review records traceable inspection evidence and a clear acceptance decision.']])));
+  });
+  await expect(hyperRewriteOffice({bridge,source:'original.pptx',output:path.join(directory,'result.pptx'),directory,format:'pptx',signal:new AbortController().signal,
+   context:{request:'Rewrite: '+JSON.stringify({'ppt/slides/slide1.xml':[text]}),model:'old-model',complete}})).rejects.toThrow(/could not be opened like the original/);
+  expect(checks).toBe(1);
+ } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});
 // Replays the slow free model failures in docs/HYPER_BOT_FAILURES.md: a model call that fails is not a writing correction.
 describe('a model call that fails during a managed rewrite',()=>{
  const unreachable='The model endpoint did not finish its answer within 300 seconds.';

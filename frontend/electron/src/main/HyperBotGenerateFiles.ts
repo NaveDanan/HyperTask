@@ -100,11 +100,21 @@ async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sh
 }
 
 /**
+ * Text PowerPoint can open: XML 1.0 has no control characters other than tab and line ends, and a
+ * slide holding one is refused as damaged. A vertical tab (PowerPoint's own soft line break) ends a
+ * line; other control characters and unpaired surrogates are dropped.
+ */
+export function hyperSlideText(text: string) {
+  return text.replace(/\v/g, '\n')
+    .replace(/[\u0000-\u0008\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
+}
+
+/**
  * PowerPoint proofs by each run's lang; a mostly Hebrew line is a right-to-left, right-aligned paragraph,
  * unless it starts with a Latin word on a mostly Latin slide (`rightToLeft`).
  */
 function slideRuns(text: string, rightToLeft: (line: string) => boolean, paragraph: { bullet?: boolean; breakLine?: boolean } = {}) {
-  const lines = text.split(/\r?\n/);
+  const lines = hyperSlideText(text).split(/\r?\n|\r/);
   return lines.flatMap((line, lineIndex) => {
     const rtl = rightToLeft(line);
     const segments = hyperDirectionSegments(line, rtl);
@@ -147,16 +157,16 @@ async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }
   deck.layout = 'LAYOUT_WIDE';
   for (const spec of slides) {
     const slide = deck.addSlide();
-    const rightToLeft = hyperLineDirection([spec.title, ...spec.bullets ?? [], ...spec.table?.flat() ?? []].flatMap(text => text.split(/\r?\n/)));
+    const rightToLeft = hyperLineDirection([spec.title, ...spec.bullets ?? [], ...spec.table?.flat() ?? []].flatMap(text => hyperSlideText(text).split(/\r?\n|\r/)));
     slide.addText(slideRuns(spec.title, rightToLeft), { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
     if (spec.bullets?.length) {
       slide.addText(spec.bullets.flatMap(text => slideRuns(text, rightToLeft, { bullet: true, breakLine: true })), {
         x: 0.8, y: 1.55, w: 11.6, h: spec.table ? 2 : 5.3, margin: 0.1, valign: 'top', fontSize: spec.table ? 15 : 19, fit: 'shrink',
       });
     }
-    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text, rightToLeft) } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
+    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text, rightToLeft) } : { text: hyperSlideText(text) })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
       fontSize: spec.bullets?.length ? 10 : 13, margin: 0.07, border: { type: 'solid', color: 'C2CCD6' }, autoPage: false });
-    if (spec.notes) slide.addNotes(spec.notes);
+    if (spec.notes) slide.addNotes(hyperSlideText(spec.notes));
   }
   const bytes = await deck.write({ outputType: 'nodebuffer' });
   if (!(bytes instanceof Uint8Array)) throw new Error('PowerPoint generation returned an invalid file.');
