@@ -12,6 +12,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS } from '@shared/HyperBots';
+import type { HyperAgentSample, HyperAgentSampleInput } from './HyperAgentModel';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperBotArtifactTools } from './HyperBotArtifactTools';
 import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
@@ -60,8 +61,11 @@ async function paragraphs(workspace: HyperBotWorkspace, name: string): Promise<s
   return read.result.text.split('\n').filter(line => line && !line.startsWith('====='));
 }
 
-/** Post the owner message and answer every model turn from the script, in order. */
-async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn[]): Promise<Replay> {
+/**
+ * Post the owner message and answer every model turn from the script, in order. `worker`, when given, answers the
+ * managed rewrite's own model calls (no tools), with the sampling input it was sent.
+ */
+async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn[], worker?: (input: HyperAgentSampleInput) => HyperAgentSample): Promise<Replay> {
   const store = new HyperBotsStore(null);
   const toolResults: unknown[] = [];
   // Host notices the model was sent, from the last model turn's messages.
@@ -81,6 +85,11 @@ async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn
         : { role: 'assistant', content: null, tool_calls: [{ id: `call-${modelCalls}`, type: 'function', function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] };
       return { message, finishReason: 'stop' };
     },
+    ...(worker && { async sample(input: HyperAgentSampleInput, sampleSignal: AbortSignal): Promise<HyperAgentSample> {
+      if (!input.tools.length) return worker(input);
+      const { message } = await engine.complete({ model: input.model, messages: input.messages, tools: input.tools }, sampleSignal);
+      return { message, finish: message.tool_calls?.length ? 'tool_calls' : 'stop', incomplete: [] };
+    } }),
   };
   const tools = hyperBotArtifactTools(workspace, bridge);
   const registry: HyperBotsToolRegistry = {
@@ -415,4 +424,77 @@ describe('Hyper-Bot replay: identical lines inside Word text boxes (N7)', () => 
     expect(workspace.list(BOT).map(file => file.name)).not.toContain('Omer.docx');
     expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/b4 is the hidden backup copy of text-box line b2, so nothing was saved/);
   });
+});
+
+describe('Hyper-Bot replay: a template letter filled by a small model (s4-en-reuse)', () => {
+  // Recorded 2026-12-24: the first rewrite call failed for an output name without ".docx", the next rewrite ran 8 minutes
+  // and was cut off, and the exact edit that followed was refused because of those failed rewrites.
+  const source = ['Dear CLIENT NAME,', 'Thank you for choosing our garden service this spring.', 'Kind regards,', 'Owner’s Name', 'PHONE NUMBER'];
+  const approvals = (run: Replay) => run.store.listApprovals().filter(a => a.tool === 'bot_artifact_edit');
+
+  it('adds the missing .docx to an output name before approval and saves on the first call', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'garden.docx', source);
+    const run = await replay(workspace, 'Make the garden letter for Mia Stone.', [
+      edit({ action: 'replace', inputName: 'garden.docx', outputName: 'Letter for Mia Stone', replacements: { 'CLIENT NAME': 'Mia Stone' } }),
+      'Done.',
+    ]);
+    expect(approvals(run)).toHaveLength(1);
+    expect(approvals(run)[0]).toMatchObject({ status: 'done', args: { outputName: 'Letter for Mia Stone.docx' } });
+    expect(await paragraphs(workspace, 'Letter for Mia Stone.docx')).toContain('Dear Mia Stone,');
+  }, 60_000);
+
+  it('does not count a call refused for its file name as a failed rewrite, so an exact edit still saves', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'garden.docx', source);
+    const run = await replay(workspace, 'Make the garden letter for Mia Stone, signed by Noa Levin, phone 555-0199.', [
+      edit({ action: 'rewrite', inputName: 'garden.docx', outputName: 'Letter for Mia Stone.pdf' }),
+      edit({ action: 'replace', inputName: 'garden.docx', outputName: 'Letter for Mia Stone.docx',
+        replacements: { 'CLIENT NAME': 'Mia Stone', 'Owner’s Name': 'Noa Levin', 'PHONE NUMBER': '555-0199' } }),
+      'Done.',
+    ]);
+    const [refused, saved] = approvals(run);
+    expect(refused).toMatchObject({ status: 'failed' });
+    expect(refused.error).toContain('.pdf');
+    expect(saved).toMatchObject({ status: 'done' });
+    expect(await paragraphs(workspace, 'Letter for Mia Stone.docx')).toEqual(['Dear Mia Stone,', source[1], 'Kind regards,', 'Noa Levin', '555-0199']);
+  }, 60_000);
+
+  it('marks a fill that left a mixed-case blank or changed the greeting word as faulty in the review', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'garden.docx', source);
+    const run = await replay(workspace, 'Make the garden letter for Mia Stone.', [
+      edit({ action: 'replace', inputName: 'garden.docx', outputName: 'Mia.docx', replacements: { 'Dear CLIENT NAME,': 'Dearest Mia Stone,', 'PHONE NUMBER': '555-0101' } }),
+      'Done.',
+    ]);
+    const result = untrusted(run.toolResults.at(-1)) as { review: { status: string; findings: Array<{ level: string; code: string; text: string }> } };
+    expect(result.review.status).toBe('needs_review');
+    expect(result.review.findings.map(f => [f.level, f.code, f.text])).toEqual([
+      ['fault', 'frame_changed', 'Dearest Mia Stone,'],
+      ['fault', 'placeholder', 'Owner’s Name'],
+    ]);
+  }, 60_000);
+
+  it('asks for planning answers without reasoning and asks once more when an answer is cut off', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'garden.docx', source);
+    const asked: HyperAgentSampleInput[] = [];
+    const answers: HyperAgentSample[] = [
+      { message: { role: 'assistant', content: '{"g' }, finish: 'length', incomplete: [] },
+      { message: { role: 'assistant', content: '{}' }, finish: 'stop', incomplete: [] },
+      { message: { role: 'assistant', content: '{}' }, finish: 'stop', incomplete: [] },
+    ];
+    const run = await replay(workspace, 'Make the garden letter for Mia Stone. Just fill in the name and keep everything else as it is.', [
+      edit({ action: 'rewrite', inputName: 'garden.docx', outputName: 'Mia.docx' }),
+      'Done.',
+    ], input => { asked.push(input); return answers.shift() ?? { message: { role: 'assistant', content: '{}' }, finish: 'stop', incomplete: [] }; });
+    // The cut-off answer was asked again; the retry's answer was read, and the blanks it left were named once.
+    expect(asked).toHaveLength(3);
+    expect(asked.map(input => input.reasoning)).toEqual([false, false, false]);
+    expect(JSON.parse(asked[2].messages[1].content as string).correction.length).toBeGreaterThan(0);
+    const [rewrite] = approvals(run);
+    expect(rewrite.status).toBe('failed');
+    expect(rewrite.error).toContain('None of the blanks could be filled');
+    expect(rewrite.error).not.toContain('cut off');
+  }, 60_000);
 });

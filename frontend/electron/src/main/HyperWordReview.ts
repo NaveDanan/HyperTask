@@ -8,8 +8,8 @@ import type { HyperArtifactBridge } from './HyperArtifactBridge';
  * "not checked". The receipt it returns travels with the tool result (HyperAgentOutput keeps it when a result is
  * shortened), so the reply and later the done message are built from what was checked, not from the model's claim.
  *
- * Checks: `file` reads the file against its sources (direction of Hebrew and numbers, blanks left, copies that
- * differ). `request` (compared with the owner's request) and `pages` (rendered pages) are filled in by later review
+ * Checks: `file` reads the file against its sources (direction of Hebrew and numbers, blanks left, wording or
+ * separators around a blank that changed, copies that differ). `request` (compared with the owner's request) and `pages` (rendered pages) are filled in by later review
  * parts; until then they say "not_checked".
  */
 
@@ -22,7 +22,10 @@ export type HyperWordReviewCheck = 'request' | 'file' | 'pages';
 
 export interface HyperWordReviewFinding {
   level: HyperWordReviewLevel;
-  /** Stable kind, for wording in the owner's language: split_number, hebrew_run, hebrew_paragraph, placeholder, copies_differ. */
+  /**
+   * Stable kind, for wording in the owner's language: split_number, hebrew_run, hebrew_paragraph, placeholder (a fault
+   * once the edit filled another blank of its source), frame_changed (text around a blank changed), copies_differ.
+   */
   code: string;
   /** The line's block id, as bot_artifact_inspect extract and line edits name it. */
   block: string;
