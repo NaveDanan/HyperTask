@@ -93,19 +93,43 @@ async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sh
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-/** PowerPoint proofs by each run's lang; a mostly Hebrew paragraph is right-to-left and right-aligned. */
+/** PowerPoint proofs by each run's lang; a mostly Hebrew line is a right-to-left, right-aligned paragraph. */
 function slideRuns(text: string, paragraph: { bullet?: boolean; breakLine?: boolean } = {}) {
-  const rtl = hyperMostlyHebrew(text);
-  const segments = hyperDirectionSegments(text, rtl);
-  return segments.map((segment, index) => ({
-    text: segment.text,
-    options: {
-      ...(index === 0 && paragraph.bullet ? { bullet: true } : {}),
-      ...(index === segments.length - 1 && paragraph.breakLine ? { breakLine: true } : {}),
-      ...(segment.hebrew ? { lang: HYPER_HEBREW_LANGUAGE } : {}),
-      ...(rtl ? { rtlMode: true, align: 'right' as const } : {}),
-    },
-  }));
+  const lines = text.split(/\r?\n/);
+  return lines.flatMap((line, lineIndex) => {
+    const rtl = hyperMostlyHebrew(line);
+    const segments = hyperDirectionSegments(line, rtl);
+    const runs = segments.length ? segments : [{ text: '', hebrew: false }];
+    const breakLine = lineIndex < lines.length - 1 || paragraph.breakLine;
+    return runs.map((segment, index) => ({
+      text: segment.text,
+      options: {
+        ...(index === 0 && paragraph.bullet ? { bullet: true } : {}),
+        ...(index === runs.length - 1 && breakLine ? { breakLine: true } : {}),
+        ...(segment.hebrew ? { lang: HYPER_HEBREW_LANGUAGE } : {}),
+        ...(rtl ? { rtlMode: true, align: 'right' as const } : {}),
+      },
+    }));
+  });
+}
+
+/** pptxgenjs writes paragraph properties before every run; DrawingML allows only the first. */
+async function singleParagraphProperties(bytes: Uint8Array) {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(bytes);
+  let changed = false;
+  for (const name of Object.keys(zip.files).filter(name => /^ppt\/slides\/slide\d+\.xml$/.test(name))) {
+    const xml = await zip.file(name)!.async('string');
+    zip.file(name, xml.replace(/<a:p>(.*?)<\/a:p>/gs, (_, inner: string) => {
+      let first = true;
+      return `<a:p>${inner.replace(/<a:pPr\b[^>]*?(?:\/>|>.*?<\/a:pPr>)/gs, properties => {
+        if (first) { first = false; return properties; }
+        changed = true;
+        return '';
+      })}</a:p>`;
+    }));
+  }
+  return changed ? zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }) : Buffer.from(bytes);
 }
 
 async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }>['slides']) {
@@ -126,7 +150,7 @@ async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }
   }
   const bytes = await deck.write({ outputType: 'nodebuffer' });
   if (!(bytes instanceof Uint8Array)) throw new Error('PowerPoint generation returned an invalid file.');
-  return Buffer.from(bytes);
+  return singleParagraphProperties(bytes);
 }
 
 export async function hyperBotGenerateFile(input: CreateFile): Promise<{ bytes: Buffer; type: HyperBotFileType }> {

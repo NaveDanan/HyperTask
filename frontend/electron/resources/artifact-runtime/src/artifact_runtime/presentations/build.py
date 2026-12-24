@@ -73,11 +73,21 @@ def _resolve_theme(theme: DeckTheme, template: Path | None) -> DeckTheme:
     return DeckTheme.model_validate(theme.model_dump() | inherited)
 
 
-def _save_deck(deck: Deck, output: Path) -> Path:
+def _save_deck(deck: Deck, output: Path, *, direction_parts: set[str] | None = None) -> Path:
+    """Save the deck; with `direction_parts`, mark Hebrew in those parts (empty: every part)
+    before publishing, so a failed marking leaves the output as it was."""
     target = output.expanduser().resolve()
     stream = BytesIO()
     deck.save(stream)
-    return atomic_write_bytes(target, stream.getvalue())
+    if direction_parts is None:
+        return atomic_write_bytes(target, stream.getvalue())
+    temp = target.with_name(target.stem + ".building" + target.suffix)
+    try:
+        temp.write_bytes(stream.getvalue())
+        hyper_mark_office_direction(temp, kind="pptx", parts=direction_parts or None)
+        return atomic_write_bytes(target, temp.read_bytes())
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _remember_theme(deck: Deck, theme: DeckTheme) -> None:
@@ -642,8 +652,7 @@ def build_deck(
             builder.add(slide, index, subtitle=spec.subtitle, credit=credit)
         else:
             builder.add(slide, index)
-    target = _save_deck(deck, output)
-    hyper_mark_office_direction(target, kind="pptx")
+    target = _save_deck(deck, output, direction_parts=set())
     return {
         "ok": True,
         "output": str(target),

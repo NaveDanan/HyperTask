@@ -97,14 +97,10 @@ def add_slides(
             for entry in new_entries:
                 original.addprevious(entry)
         _renumber_footers(deck)
-    target = _save_deck(deck, out or source)
     added = {str(slide.part.partname).lstrip("/") for slide in deck.slides} - {
         str(name).lstrip("/") for name in existing
     }
-    if added:
-        from artifact_runtime.common.hyper_office import hyper_mark_office_direction
-
-        hyper_mark_office_direction(target, kind="pptx", parts=added)
+    target = _save_deck(deck, out or source, direction_parts=added or None)
     return {"ok": True, "output": str(target), "added": len(slides), "slides": len(deck.slides)}
 
 

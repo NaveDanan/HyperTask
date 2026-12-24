@@ -85,4 +85,18 @@ describe('generated Office files with Hebrew', () => {
     const cell = paragraphs(xml, 'a:p').find(p => p.includes('סקירת'))!;
     expect(cell).toMatch(/rtl="1"/);
   });
+
+  it('writes one paragraph-properties element per PowerPoint paragraph, one paragraph per line', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'lines.pptx', format: 'pptx', slides: [
+      { title: 'סיכום רבעון\nQ3 Summary', bullets: ['', 'שלום David', 'Next'] },
+    ] });
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const all = paragraphs(xml, 'a:p');
+    for (const paragraph of all) expect(paragraph.match(/<a:pPr\b/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    const texts = all.map(paragraph => (paragraph.match(/<a:t>(.*?)<\/a:t>/gs) ?? []).join('').replace(/<\/?a:t>/g, ''));
+    expect(texts).toEqual(['סיכום רבעון', 'Q3 Summary', '', 'שלום David', 'Next']);
+    expect(all[0]).toMatch(/rtl="1"/);
+    expect(all[1]).not.toMatch(/rtl="1"/);
+    expect(all[2]).toMatch(/<a:buChar/);
+  });
 });
