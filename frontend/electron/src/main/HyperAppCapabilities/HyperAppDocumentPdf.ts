@@ -4,7 +4,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire, findPackageJSON } from 'node:module';
 import path from 'node:path';
-import type { PDFDropdown as PdfDropdown, PDFOptionList as PdfOptionList, PDFDocument as PdfDocument } from 'pdf-lib';
+import type { PDFTextField as PdfTextField, PDFDropdown as PdfDropdown, PDFOptionList as PdfOptionList, PDFDocument as PdfDocument } from 'pdf-lib';
 
 /** A refusal with an app-facing error code (the worker reports it as the call's error). */
 export class PdfRefusal extends Error {
@@ -195,7 +195,7 @@ const hex = (color: string | undefined) => {
 export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   const lib = await import('pdf-lib');
   const { default: fontkit } = await import('@pdf-lib/fontkit') as unknown as { default: unknown };
-  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFBool, PDFName, PDFHexString, TextAlignment, degrees, rgb } = lib;
+  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFBool, PDFName, PDFHexString, AnnotationFlags, TextAlignment, degrees, rgb } = lib;
   const display = await visualOrder();
   const docs: PdfDocument[] = [];
   for (const source of job.sources) {
@@ -235,27 +235,40 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     try { field.updateAppearances((await fontsOf(doc)).regular); } finally { if (stored) field.acroField.dict.set(V, stored); else field.acroField.dict.delete(V); }
   };
 
+  // A password field is drawn as stars, never as the text it holds.
+  const drawText = async (field: PdfTextField, doc: PdfDocument) => {
+    if (!field.isPassword()) return field.updateAppearances((await fontsOf(doc)).regular);
+    const stored = field.acroField.dict.get(V);
+    field.acroField.dict.set(V, PDFHexString.fromText('*'.repeat([...(field.getText() ?? '')].length)));
+    try { field.updateAppearances((await fontsOf(doc)).regular); } finally { if (stored) field.acroField.dict.set(V, stored); else field.acroField.dict.delete(V); }
+  };
+  const blank = (doc: PdfDocument, widget: { getRectangle(): { width: number; height: number }; setNormalAppearance(ref: never): void }) => {
+    const { width, height } = widget.getRectangle();
+    widget.setNormalAppearance(doc.context.register(doc.context.formXObject([], { BBox: [0, 0, width, height] })) as never);
+  };
+
   // Fields become plain drawing. A field without a look gets one first (so its value is kept), and so does a filled
   // field of a form that asks readers to draw its fields; one that cannot be drawn (an empty signature box) gets an
   // empty look; a form that still cannot be flattened is refused, never dropped.
   const flattenForm = async (doc: PdfDocument) => {
     const form = doc.getForm();
-    const need = form.acroForm.dict.get(PDFName.of('NeedAppearances'));
+    const need = form.acroForm.dict.lookup(PDFName.of('NeedAppearances'));
     const redraw = need instanceof PDFBool && need.asBoolean();
     try {
       for (const field of form.getFields()) {
         const drawn = () => field.acroField.getWidgets().every(widget => !!widget.getAppearances());
-        const filledIn = field instanceof PDFTextField ? !!field.getText() : field instanceof PDFDropdown || field instanceof PDFOptionList ? field.getSelected().length > 0 : false;
-        if (drawn() && !(redraw && filledIn)) continue;
-        try {
-          if (field instanceof PDFCheckBox || field instanceof PDFRadioGroup) field.updateAppearances();
-          else if (field instanceof PDFDropdown || field instanceof PDFOptionList) await drawChoice(field, doc);
-          else if (field instanceof PDFTextField || field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
-        } catch { /* an empty look below */ }
+        const typed = field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList;
+        if (!drawn() || (redraw && typed)) {
+          try {
+            if (field instanceof PDFCheckBox || field instanceof PDFRadioGroup) field.updateAppearances();
+            else if (field instanceof PDFDropdown || field instanceof PDFOptionList) await drawChoice(field, doc);
+            else if (field instanceof PDFTextField) await drawText(field, doc);
+            else if (field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
+          } catch { /* an empty look below */ }
+        }
+        // A hidden field stays hidden on the page.
         for (const widget of field.acroField.getWidgets()) {
-          if (widget.getAppearances()) continue;
-          const { width, height } = widget.getRectangle();
-          widget.setNormalAppearance(doc.context.register(doc.context.formXObject([], { BBox: [0, 0, width, height] })));
+          if (!widget.getAppearances() || widget.hasFlag(AnnotationFlags.Hidden) || widget.hasFlag(AnnotationFlags.NoView)) blank(doc, widget as never);
         }
       }
       form.flatten({ updateFieldAppearances: false });
@@ -278,7 +291,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
           if (firstStrongRtl(text) && field.getAlignment() === TextAlignment.Left) field.setAlignment(TextAlignment.Right);
           // The stored value stays as typed; the font draws each line in display order.
           field.setText(text);
-          field.updateAppearances((await fontsOf(doc)).regular);
+          await drawText(field, doc);
         } else if (field instanceof PDFCheckBox) {
           if (value === true || value === 'true' || value === 'Yes') field.check(); else field.uncheck();
         } else if (field instanceof PDFRadioGroup) {
@@ -311,12 +324,21 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     for (const doc of docs) await flattenForm(doc);
     const order: NonNullable<typeof job.pages> = job.pages ?? docs.flatMap((doc, source) => doc.getPageIndices().map((page: number) => ({ source, page })));
     if (order.length > job.limits.pages) refuse('documentTooLarge');
+    for (const { source, page } of order) if (!docs[source] || page >= docs[source]!.getPageCount()) refuse('badRequest');
+    // Each source's pages are copied in one go, so the fonts and pictures they share are copied once.
+    const copies = new Map<string, Awaited<ReturnType<typeof out.copyPages>>[number]>();
+    for (const [source, doc] of docs.entries()) {
+      const wanted = [...new Set(order.filter(entry => entry.source === source).map(entry => entry.page))];
+      (await out.copyPages(doc, wanted)).forEach((copy, at) => copies.set(source + ':' + wanted[at], copy));
+    }
+    const used = new Set<string>();
     for (const { source, page, rotate } of order) {
-      const doc = docs[source];
-      if (!doc || page >= doc.getPageCount()) refuse('badRequest');
-      const [copy] = await out.copyPages(doc!, [page]);
-      if (rotate) copy!.setRotation(degrees((copy!.getRotation().angle + rotate) % 360));
-      out.addPage(copy!);
+      const key = source + ':' + page;
+      // A page asked for again is copied again: one page cannot sit in a PDF twice.
+      const copy = used.has(key) ? (await out.copyPages(docs[source]!, [page]))[0]! : copies.get(key)!;
+      used.add(key);
+      if (rotate) copy.setRotation(degrees((copy.getRotation().angle + rotate) % 360));
+      out.addPage(copy);
     }
   } else if (job.flatten) {
     await flattenForm(out);

@@ -444,6 +444,46 @@ describe('PDF', () => {
     expect(opened.fields).toEqual([]);
   });
 
+  it('flattens hidden and password fields without showing them, and a cleared field without its old text', async () => {
+    const { PDFDocument, PDFName, PDFBool, AnnotationFlags } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    const form = doc.getForm();
+    const secret = form.createTextField('Secret');
+    secret.addToPage(page, { x: 50, y: 700, width: 300, height: 24 });
+    secret.setText('Hidden note');
+    secret.acroField.getWidgets()[0]!.setFlagTo(AnnotationFlags.Hidden, true);
+    const password = form.createTextField('Password');
+    password.addToPage(page, { x: 50, y: 650, width: 300, height: 24 });
+    password.enablePassword();
+    password.setText('hunter2');
+    const old = form.createTextField('Old');
+    old.addToPage(page, { x: 50, y: 600, width: 300, height: 24 });
+    old.setText('Stale name');
+    form.updateFieldAppearances();
+    old.acroField.dict.delete(PDFName.of('V'));
+    form.acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.register(PDFBool.True));
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'private.pdf')], pages: [{ source: 0, page: 0 }, { source: 0, page: 0 }], output: out, fonts });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(opened.pages).toHaveLength(2);
+    for (const value of ['Hidden note', 'hunter2', 'Stale name']) expect(opened.pages[0]!.text).not.toContain(value);
+    expect(opened.pages[0]!.text).toContain('*******');
+  });
+
+  it('copies the fonts and pictures pages share once when pages are reordered', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { default: fontkit } = await import('@pdf-lib/fontkit');
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const font = await doc.embedFont(fonts.regular);
+    for (let i = 0; i < 60; i++) doc.addPage([595, 842]).drawText('Page ' + i, { x: 50, y: 700, size: 20, font });
+    const source = file(await doc.save(), 'many.pdf'), out = output();
+    await ok({ op: 'editPdf', sources: [source], pages: Array.from({ length: 60 }, (_, i) => ({ source: 0, page: 59 - i })), output: out, fonts });
+    expect(readFileSync(out).length).toBeLessThan(readFileSync(source).length * 2);
+    expect((await ok<Opened>({ op: 'openPdf', input: out })).pages[0]!.text).toContain('Page 59');
+  });
+
   it('writes on a turned page where the page shows it, reading upright', async () => {
     const out = output();
     const picture = file(png(20, 10), 'mark.png');
