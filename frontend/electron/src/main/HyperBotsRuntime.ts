@@ -2192,8 +2192,9 @@ export class HyperBotsRuntime {
   private unfinishedRewrites(runId: string) {
     const managed = this.store.listApprovals({runId}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
     const outputKey=(approval:HyperBotsApprovalRecord)=>{
-      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown};
-      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName]);
+      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown;inputName?:unknown;templateId?:unknown};
+      // Without an output name the artifact tool names the copy after its input, so the input tells outputs apart.
+      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName ?? ['from',args.inputName ?? args.templateId]]);
     };
     return { managed, incomplete: managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval))) };
   }
@@ -2671,7 +2672,7 @@ export class HyperBotsRuntime {
               throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
             }
             // A cut-off or filtered answer cannot be corrected by asking again for different wording.
-            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off at the output limit (${OFFICE_REWRITE_OUTPUT_TOKENS.toLocaleString('en-US')} tokens); this is not a failed writing or layout check.`);
+            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`);
             if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
             // No text is a writing fault: the rewrite asks again with a correction.
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';

@@ -302,17 +302,22 @@ describe('a model call that fails during a managed rewrite',()=>{
  it('reports a model failure in one parallel batch, never a writing failure from a batch beside it, and stops that batch too',async()=>{
   const texts=['Inspection records are kept for every shipment.','Each supplier sends a monthly quality summary.','Returned parts are checked within two days.','Audit findings are shared with the plant manager.','Training plans are reviewed every quarter.'];
   const sourceBlocks=texts.map((text,i)=>({id:'b'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
-  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>(async(_system,user)=>{
+  let cancelled=0;
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>(async(_system,user,signal)=>{
    const ids=(JSON.parse(user) as {blocks:Array<{id:string}>}).blocks.map(b=>b.id);
    if(ids.includes('b5'))throw new Error(unreachable);
-   await new Promise(resolve=>setTimeout(resolve,20));
+   await new Promise((resolve,reject)=>{
+    const timer=setTimeout(resolve,1000);
+    signal.addEventListener('abort',()=>{clearTimeout(timer);cancelled++;reject(signal.reason);},{once:true});
+   });
    return JSON.stringify(Object.fromEntries(ids.map(id=>[id,['Too short.']])));
   });
   const {error,applied}=await run(sourceBlocks,'Rewrite: '+JSON.stringify({'word/document.xml':texts}),complete);
   expect(error).toBeInstanceOf(HyperOfficeModelError);
   expect(error.message).toBe(unreachable);
-  // The other batch finishes the call it had started and asks nothing more.
-  expect(complete.mock.calls.length).toBeLessThanOrEqual(3);
+  // The call the other batch had started is cancelled, and it asks nothing more.
+  expect(cancelled).toBe(1);
+  expect(complete).toHaveBeenCalledTimes(2);
   expect(applied).toEqual([]);
  });
  it('still stops at once when the owner stops the run',async()=>{

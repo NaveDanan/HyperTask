@@ -3248,7 +3248,7 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
   }, 20_000);
 
   test.each([
-    ['length', /The model's answer was cut off at the output limit \(16,000 tokens\)/],
+    ['length', /The model's answer was cut off before it was complete/],
     ['content_filter', /The model's content filter blocked its answer/],
   ] as const)('a %s answer ends the rewrite at once with what happened, not as a writing correction', async (finish, message) => {
     const edit = managedEdit();
@@ -3284,6 +3284,23 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       await runtime.idle();
       expect(store.listApprovals().map(a => a.status)).toEqual(['failed', 'done']);
       expect(store.listRuns()[0]!.error).toMatch(/(step limit|budget).*The model endpoint failed during the managed Office rewrite.*within 300 seconds/s);
+    } finally { await runtime.stop(); }
+  }, 20_000);
+
+  test('a saved copy of one input does not hide the model failure of another input without an output name', async () => {
+    const edit = managedEdit();
+    const word = edit.run;
+    edit.run = async (args, signal, fingerprint, options) => (args as { inputName?: string }).inputName === 'saved.docx' ? (edit.runs++, { ok: true }) : word(args, signal, fingerprint, options);
+    const copy = (id: string, inputName: string) => tools(call(id,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName,destination:'bot'}));
+    const { engine } = engineWith((_input, n) => n === 1 ? copy('rewrite-lost', 'lost.docx') : n === 2 ? copy('rewrite-saved', 'saved.docx') : say('Both letters are ready.'), slow);
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    try {
+      runtime.saveSettings(rewriteSettings());
+      await runtime.post({roomId:'dm-scout',text:'Fill both of my letter templates for Erin Watts.',clientMessageId:randomUUID()});
+      await runtime.idle();
+      expect(store.listApprovals().map(a => a.status)).toEqual(['failed', 'done']);
+      expect(store.listRuns()[0]!.error).toMatch(/^Successfully validated files remain in their destination\. The model endpoint failed during the managed Office rewrite.*within 300 seconds/s);
     } finally { await runtime.stop(); }
   }, 20_000);
 
