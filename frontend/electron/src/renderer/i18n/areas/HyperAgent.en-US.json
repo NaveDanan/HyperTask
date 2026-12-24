@@ -6,7 +6,10 @@
       "in_progress": "In progress",
       "completed": "Completed",
       "cancelled": "Cancelled",
-      "stepsProgress": "{done}/{total} steps"
+      "stepsProgress": "{done}/{total} steps",
+      "failed": "Run failed",
+      "failedProgress": "Run failed · {done}/{total} steps",
+      "failedNote": "The run failed before it finished, so steps marked done may not have happened. Check the results."
     }
   }
 }
