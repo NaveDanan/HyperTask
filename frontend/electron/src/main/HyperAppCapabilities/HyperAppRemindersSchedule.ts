@@ -82,7 +82,9 @@ export interface HyperAppRemindersScheduleOptions {
   now?: () => number;
   log?: (message: string, error: unknown) => void;
 }
-type Work<T> = (entries: HyperAppReminderEntry[]) => { entries?: HyperAppReminderEntry[]; value: T } | Promise<{ entries?: HyperAppReminderEntry[]; value: T }>;
+/** `undo` is asked once `entries` were written: true writes back the reminders as they were, before anything else runs. */
+type Changed<T> = { entries?: HyperAppReminderEntry[]; value: T; undo?: () => boolean };
+type Work<T> = (entries: HyperAppReminderEntry[]) => Changed<T> | Promise<Changed<T>>;
 
 /**
  * The reminders of the signed-in account (`<accountDir>/reminders.json`) and the timer that shows them. It runs only
@@ -131,6 +133,7 @@ export class HyperAppRemindersSchedule {
       const result = await work(current.slice());
       if (result.entries) {
         await hyperAppWriteJson(path.join(dir, FILE), { version: 1, reminders: result.entries });
+        if (result.undo?.()) { await hyperAppWriteJson(path.join(dir, FILE), { version: 1, reminders: current }); return result.value; }
         if (own !== null && this.active?.generation === own) this.entries = result.entries;
       }
       return result.value;
@@ -187,26 +190,23 @@ export class HyperAppRemindersSchedule {
   private async tick(missed: boolean): Promise<void> {
     const active = this.active;
     if (!active) return;
-    const { notices, taken } = await this.change(active.dir, async entries => {
+    const { notices, undone } = await this.change(active.dir, async entries => {
       // Read in the queue: the time the file is changed, for the hourly limit too.
       const now = this.now();
       const due = new Map<string, HyperAppReminderEntry[]>();
       for (const entry of entries) if (entry.at <= now) due.set(entry.app, [...(due.get(entry.app) ?? []), entry]);
       const shown: { app: string; notice: HyperAppReminderNotice }[] = [];
-      /** The reminders shown, as they were before. */
-      const taken: HyperAppReminderEntry[] = [];
       let kept = entries;
       for (const [app, list] of due) {
         const allowed = await this.allowed(active.dir, app).catch(() => null);
         // Stopped meanwhile: change nothing, so what was not shown is reported as missed at the next start.
-        if (this.active !== active) return { value: { notices: [], taken: [] } };
+        if (this.active !== active) return { value: { notices: [], undone: false } };
         if (allowed === null) continue;
         if (allowed) {
           const recent = (this.shown.get(app) ?? []).filter(at => at > now - HYPER_APP_REMINDER_LIMITS.hourMs && at <= now);
           this.shown.set(app, recent);
           if (recent.length >= HYPER_APP_REMINDER_LIMITS.perHour) continue;
           const first = list[0]!;
-          taken.push(...list);
           shown.push({ app, notice: {
             appId: first.appId, workspaceId: first.workspaceId, appName: first.appName, locale: first.locale, missed,
             items: list.sort((a, b) => a.at - b.at).map(item),
@@ -216,16 +216,11 @@ export class HyperAppRemindersSchedule {
         const done = new Set(list);
         kept = kept.flatMap(entry => !done.has(entry) ? [entry] : allowed && entry.repeat ? [{ ...entry, at: hyperAppReminderNext(entry.anchor, entry.repeat, now) }] : []);
       }
-      const value = { notices: shown, taken };
-      return kept === entries ? { value } : { entries: kept, value };
+      // Stopped while the file was written: nothing was shown, so put the reminders back for the next start to report as missed.
+      const value = { notices: shown, undone: false };
+      return kept === entries ? { value } : { entries: kept, value, undo: () => (value.undone = this.active !== active) };
     });
-    if (this.active !== active) {
-      // Stopped while the file was written: put back what was not shown, so the next start reports it as missed.
-      if (taken.length) await this.change(active.dir, entries => ({
-        entries: [...entries.filter(entry => !taken.some(old => old.app === entry.app && old.key === entry.key)), ...taken], value: undefined,
-      }));
-      return;
-    }
+    if (undone || this.active !== active) return;
     for (const { app, notice } of notices) {
       // Counted when shown.
       this.shown.set(app, [...(this.shown.get(app) ?? []), this.now()]);

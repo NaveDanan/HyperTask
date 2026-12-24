@@ -184,6 +184,21 @@ describe('schedule', () => {
     expect(await schedule.list(account, appA)).toEqual([expect.objectContaining({ key: 'due', at: now - 1000 })]);
   });
 
+  it('lets a restart during the file write see the reminder back, and report it as missed', async () => {
+    await schedule.set(account, entry(appA, 'due', now - 1000));
+    schedule.stop();
+    let first = true, restarted: Promise<unknown> | undefined;
+    const restarting: HyperAppRemindersSchedule = schedule = new HyperAppRemindersSchedule({
+      notify: notice => shown.push(notice), now: () => now, log: () => {},
+      allowed: async () => { if (first) { first = false; setImmediate(() => { restarting.stop(); restarted = restarting.start(account); }); } return true; },
+    });
+    await schedule.start(account);
+    await vi.waitFor(() => expect(restarted).toBeDefined());
+    await restarted;
+    expect(shown).toEqual([expect.objectContaining({ missed: true, items: [expect.objectContaining({ key: 'due' })] })]);
+    expect(await schedule.list(account, appA)).toEqual([]);
+  });
+
   it('does not let new reminders push back a check that is already waiting', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await schedule.set(account, entry(appA, 'waiting', now - 1000));
