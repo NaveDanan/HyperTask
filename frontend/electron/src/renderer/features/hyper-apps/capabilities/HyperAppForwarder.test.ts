@@ -333,6 +333,19 @@ describe('HyperAppForwarder', () => {
     expect(t.replies().map(reply => reply.ok)).toEqual([false, true, true]);
   });
 
+  it('shares the byte budget with the other apps open in this window', async () => {
+    const pending = deferred<HyperAppCapabilityResult>();
+    const a = setup({ inflight: 100, handle: op => op.op === 'call' ? pending.promise : undefined });
+    const b = setup({ inflight: 100 });
+    const first = a.forwarder.call(request('files.save', { pad: 'x'.repeat(60) }));
+    await flush();
+    await b.forwarder.call(request('files.save', { pad: 'x'.repeat(60) }));
+    expect(b.replies()[0]).toMatchObject({ ok: false, error: 'busy' });
+    pending.resolve({ ok: true, value: 'done', blobs: [] }); await first;
+    await b.forwarder.call(request('files.save', { pad: 'x'.repeat(60) }));
+    expect(b.replies().map(reply => reply.ok)).toEqual([false, true]);
+  });
+
   it('gives back a result it did not read to the end, so main frees its room', async () => {
     const t = setup({ handle: op => op.op === 'call' ? { ok: true, value: { f: null }, blobs: [{ path: ['f'], handle: 'h1', size: 100, type: '' }] }
       : op.op === 'read' ? { ok: false, error: 'failed' } : undefined });

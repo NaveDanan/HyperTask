@@ -84,6 +84,9 @@ function place(value: unknown, path: Path, blob: Blob) {
  * Blobs uploaded in slices before the call names them, result bytes read back into Blobs, cancellation,
  * progress, app events, and the consent card state for the bar above the frame.
  */
+/** JSON bytes of calls between their size check and their answer, shared by every forwarder in this window. */
+let rendererInflight = 0;
+
 export class HyperAppForwarder {
   private session?: Promise<string | null>;
   private sessionId?: string;
@@ -94,8 +97,6 @@ export class HyperAppForwarder {
   private closed = false;
   private readonly off?: () => void;
   private readonly slice: number;
-  /** JSON bytes of this frame's calls between the size check and their answer. */
-  private inflight = 0;
 
   constructor(private readonly options: HyperAppForwarderOptions) {
     this.slice = options.slice ?? HYPER_APP_SLICE_BYTES;
@@ -150,8 +151,8 @@ export class HyperAppForwarder {
       // Counted as main counts it, in UTF-8 bytes; main also applies each method's own limit.
       const size = hyperAppUtf8Bytes(JSON.stringify(json ?? {}));
       if (size > HYPER_APP_MESSAGE_BYTES) throw new Refusal('tooLarge');
-      if (this.inflight + size > (this.options.inflight ?? HYPER_APP_INFLIGHT_JSON_BYTES)) throw new Refusal('busy');
-      this.inflight += size; reserved = size;
+      if (rendererInflight + size > (this.options.inflight ?? HYPER_APP_INFLIGHT_JSON_BYTES)) throw new Refusal('busy');
+      rendererInflight += size; reserved = size;
       // Refused before uploading: main would turn the call away anyway.
       if (blobs.length > MAX_BLOBS || blobs.some(item => !item.path.length)) throw new Refusal('badRequest');
       session = await this.open();
@@ -195,7 +196,7 @@ export class HyperAppForwarder {
     } catch (error) {
       this.reply(request.id, { ok: false, error: error instanceof Refusal ? error.code : 'failed' });
     } finally {
-      this.inflight -= reserved;
+      rendererInflight -= reserved;
       // Main takes up to 64 ids per release.
       for (let at = 0; session && at < staged.length; at += 64) void api.capability({ op: 'release', session, uploads: staged.slice(at, at + 64) }).catch(() => {});
       this.hostCalls.delete(request.id);

@@ -486,13 +486,17 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     } catch (error) {
       return { ok: false, error: codeOf(error instanceof HyperAppError || !signal.aborted ? error : signal.reason) };
     } finally {
-      inflight -= reserved;
-      clearTimeout(timer);
-      leave?.();
-      session.calls.delete(op.id);
-      await session.transfer.release(uploads);
-      for (const upload of uploads) session.stamps.delete(upload);
-      if (op.mode === 'draft' && !session.closed) await updateDirty(session.app);
+      // The call's bytes stay counted until its cleanup ends and it is answered.
+      try {
+        clearTimeout(timer);
+        leave?.();
+        session.calls.delete(op.id);
+        await session.transfer.release(uploads);
+        for (const upload of uploads) session.stamps.delete(upload);
+        if (op.mode === 'draft' && !session.closed) await updateDirty(session.app);
+      } finally {
+        inflight -= reserved;
+      }
     }
   }
 

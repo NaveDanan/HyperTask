@@ -180,9 +180,10 @@ when this HyperTask serves its method.
   bytes back the same way. A Blob may be up to 1 GiB; a session may stage up to 2 GiB and needs 1 GiB of free disk
   beyond that. Main only ever sees `HyperAppBytes` it staged itself; app data cannot name a file. Results not read to
   the end may hold up to 1 GiB per session: a result that does not fit answers `busy` (`tooLarge` when it never could),
-  and the host renderer gives back a result it stops reading.
+  and the host renderer gives back a result it stops reading. That refusal comes after the handler ran, so a method
+  that changes something and returns Blobs must be safe to call again.
 - The JSON part of a message is capped at 16 MiB, counted in UTF-8 bytes by the host renderer and by main. Calls in
-  flight may hold 64 MiB of JSON together, in each host renderer and in main; past that a call answers `busy`.
+  flight may hold 64 MiB of JSON together, across the apps in one host window and in main; past that a call answers `busy`.
 - Before app code runs, the client hands the host a MessagePort that reports trusted pointer presses and Enter/Space,
   so the host knows when the person last acted in the app. The client takes the port's `postMessage` and the key
   reader before app code runs, so app code cannot reach the port or make other keys count. The host measures a
