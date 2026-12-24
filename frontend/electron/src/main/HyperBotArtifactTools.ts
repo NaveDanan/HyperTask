@@ -175,7 +175,7 @@ const EditArgsParameters = z.strictObject({
     .describe('A new file name for the result; the original stays unchanged.'),
   replacements: HyperReplacementMap.optional()
     .describe('replace: exact current text (copied from bot_artifact_inspect action "extract", each key within one line) mapped to its new text. Only matched text changes; every key must be found or the call fails. A key changes every place it appears.'),
-  edits: z.array(HyperLineEdit).min(1).max(200).optional()
+  edits: z.array(HyperLineEdit).max(200).optional()
     .describe('replace on docx/pptx only: set whole lines by id, for identical lines that need different texts (for example two "PHONE NUMBER" lines, one per person). Take the ids from repeatedLines of bot_artifact_inspect action "extract" on the same source; ids follow the order of the extract. Can be combined with replacements for the other text; no replacement key may appear in an edits text.'),
   parts: z.array(z.string().min(1).max(200).regex(/^(?:word|ppt)\/[^\\\u0000]+\.xml$/)).min(1).max(200).optional()
     .describe('replace on docx/pptx only: exact package part names from extract labels, for example word/document.xml or ppt/slides/slide2.xml. Limit edits to these parts so identical text in other slides, headers, notes or masters stays unchanged.'),
@@ -240,7 +240,7 @@ const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
     ctx.addIssue({ code: 'custom', path: ['inputName'], message: `${args.action} requires inputName${saved}.` });
   }
 
-  if (args.edits) {
+  if (args.edits?.length) {
     if (args.action !== 'replace' || !isSavedEditFormat(args.format)) {
       ctx.addIssue({ code: 'custom', path: ['edits'], message: 'edits sets lines by id with action "replace" on docx or pptx only.' });
     }
@@ -257,7 +257,7 @@ const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
       if (key !== undefined) ctx.addIssue({ code: 'custom', path: ['edits', index, 'text'], message: `The text for ${line.id} contains the replacement key ${JSON.stringify(key)}, which would change it again. Write that line's final text in edits and leave it out of replacements.` });
     }
   }
-  if (args.action === 'rewrite' && (args.replacements || args.edits || args.metadata || args.notes || args.parts || args.operations || args.slides || args.inputNames)) {
+  if (args.action === 'rewrite' && (args.replacements || args.edits?.length || args.metadata || args.notes || args.parts || args.operations || args.slides || args.inputNames)) {
     ctx.addIssue({code:'custom',path:['action'],message:'Managed rewrite reads the original owner request. Supply only format, source, outputName and destination; omit replacements, metadata, notes and other edit operations.'});
   }
   if (args.action === 'replace') {
@@ -449,7 +449,8 @@ function unmatchedReplacements(replacements: Record<string, string> | undefined,
 }
 
 /** One line of a Word or PowerPoint file as the runtime's `blocks` command numbers it; `apply-blocks` takes the same ids. */
-type OfficeLine = { id: string; part: string; text: string; body: boolean };
+/** `backup` marks Word's hidden copy of a text box (mc:Fallback); `backupId` is the hidden copy of a shown line. */
+type OfficeLine = { id: string; part: string; text: string; body: boolean; backup: boolean; backupId?: string };
 const LINE_LIST_LIMIT = 30;
 const LINE_ID_LIMIT = 50;
 
@@ -460,7 +461,8 @@ async function readOfficeLines(bridge: HyperArtifactBridge, format: SavedEditFor
   if (!read.ok) return { ok: false as const, error: read.error };
   const lines = (Array.isArray(read.data.blocks) ? read.data.blocks : []).flatMap((block): OfficeLine[] =>
     isRecord(block) && typeof block.id === 'string' && typeof block.part === 'string' && typeof block.text === 'string'
-      ? [{ id: block.id, part: block.part, text: block.text, body: block.body === true }] : []);
+      ? [{ id: block.id, part: block.part, text: block.text, body: block.body === true, backup: block.backup === true,
+        ...(typeof block.backup_id === 'string' && { backupId: block.backup_id }) }] : []);
   return { ok: true as const, lines, sourceSha256: typeof read.data.source_sha256 === 'string' ? read.data.source_sha256 : '' };
 }
 
@@ -471,7 +473,8 @@ async function readOfficeLines(bridge: HyperArtifactBridge, format: SavedEditFor
 function repeatedLines(lines: readonly OfficeLine[]) {
   const byText = new Map<string, OfficeLine[]>();
   for (const line of lines) {
-    if (line.text.trim()) byText.set(line.text, [...(byText.get(line.text) ?? []), line]);
+    // A hidden backup copy is not a line the owner sees; it follows its shown line.
+    if (line.text.trim() && !line.backup) byText.set(line.text, [...(byText.get(line.text) ?? []), line]);
   }
   const repeated = [...byText.values()].filter(copies => copies.length > 1);
   return [...repeated.filter(copies => copies.some(line => line.body)), ...repeated.filter(copies => !copies.some(line => line.body))]
@@ -489,13 +492,24 @@ async function applyLineEdits(bridge: HyperArtifactBridge, format: SavedEditForm
   stagingDir: string, edits: ReadonlyArray<{ id: string; text: string }>, signal: AbortSignal) {
   const read = await readOfficeLines(bridge, format, input, stagingDir, signal);
   if (!read.ok) throw new HyperBotsToolError('refused', `${read.error} Nothing was saved.`);
-  const known = new Set(read.lines.map(line => line.id));
-  const unknown = edits.filter(line => !known.has(line.id)).map(line => line.id);
+  const byId = new Map(read.lines.map(line => [line.id, line]));
+  const unknown = edits.filter(line => !byId.has(line.id)).map(line => line.id);
   if (unknown.length) {
     throw new HyperBotsToolError('refused', `The original has no line ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''} (its lines are b1 to b${read.lines.length}), so nothing was saved. Call bot_artifact_inspect with action "extract" on the same source and take the ids from repeatedLines.`);
   }
+  // Word shows a text box from one copy and keeps a hidden backup: setting the hidden copy alone changes nothing the
+  // owner sees, so it is refused, and a shown line's backup gets the same text.
+  const shownOf = new Map(read.lines.flatMap(line => line.backupId ? [[line.backupId, line.id] as const] : []));
+  const hidden = edits.filter(line => byId.get(line.id)!.backup);
+  if (hidden.length) {
+    throw new HyperBotsToolError('refused', `${hidden.slice(0, 5).map(line => shownOf.has(line.id) ? `${line.id} is the hidden backup copy of text-box line ${shownOf.get(line.id)}` : `${line.id} is a hidden backup copy of a text box`).join('; ')}, so nothing was saved. Set the lines listed in repeatedLines; a text box's backup copy follows its shown line.`);
+  }
+  const planned = edits.flatMap(({ id, text }) => {
+    const backupId = byId.get(id)!.backupId;
+    return [{ id, text }, ...(backupId ? [{ id: backupId, text }] : [])];
+  });
   const planPath = path.join(stagingDir, 'line-edits.json');
-  fs.writeFileSync(planPath, JSON.stringify({ source_sha256: read.sourceSha256, edits: edits.map(({ id, text }) => ({ id, text })) }), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(planPath, JSON.stringify({ source_sha256: read.sourceSha256, edits: planned }), { encoding: 'utf8', mode: 0o600 });
   const applied = await bridge.runArtifactCli([format, 'apply-blocks', '--input', input, '--plan', planPath, '--out', out], { cwd: stagingDir, signal });
   if (!applied.ok) {
     const detail = applied.details ? ` Details: ${JSON.stringify(applied.details).slice(0, 1000)}` : '';
@@ -525,13 +539,13 @@ function keysOnSeveralLines(replacements: Record<string, string>, counts: unknow
   return Object.entries(replacements).flatMap(([key, value]) => {
     const count = Object.hasOwn(found, key) ? found[key] : 0;
     if (key === value || typeof count !== 'number' || count < 2) return [];
-    const ids = lines.filter(line => !skip.has(line.id) && (!parts || parts.includes(line.part)) && line.text.includes(key)).map(line => line.id);
+    const ids = lines.filter(line => !line.backup && !skip.has(line.id) && (!parts || parts.includes(line.part)) && line.text.includes(key)).map(line => line.id);
     return ids.length > 1 ? [{ text: changeLineText(key), ids: ids.slice(0, LINE_ID_LIMIT) }] : [];
   }).slice(0, LINE_LIST_LIMIT);
 }
 
 const SEVERAL_LINES_NOTE = 'Each text in sameTextOnSeveralLines was changed on every listed line. If those lines need different texts, edit the original again with edits: [{id, text}] for those lines instead of that replacement.';
-const REPEATED_LINES_NOTE = 'These lines appear more than once; ids follow the order of the text above. A replacement key changes every copy the same way. To give copies different texts, call bot_artifact_edit with action "replace" and edits: [{id, text}], one entry per copy.';
+const REPEATED_LINES_NOTE = 'These lines appear more than once; ids follow the order of the text above. Hidden backup copies Word keeps of text boxes are left out: each follows its shown line. A replacement key changes every copy the same way. To give copies different texts, call bot_artifact_edit with action "replace" and edits: [{id, text}], one entry per copy.';
 
 function defaultOutputName(args: EditArgsValue): string {
   if (args.outputName) return args.outputName;
@@ -1137,6 +1151,11 @@ export function hyperBotArtifactTools(
           // Lines set by id go first, on the exact source their ids were read from; replacements, notes and metadata
           // then apply to that result. Without them the line edits write the output directly.
           const lineEdits = args.action === 'replace' && isSavedEditFormat(args.format) ? args.edits ?? [] : [];
+          // Notes and document properties change too: the summary says so, so the reply can name them.
+          const alsoSet = [
+            ...(args.notes?.length ? [`Set speaker notes on ${args.notes.length} slide${args.notes.length === 1 ? '' : 's'}.`] : []),
+            ...(args.metadata && Object.values(args.metadata).some(Boolean) ? [`Set document properties: ${Object.keys(args.metadata).filter(key => args.metadata![key as keyof typeof args.metadata]).join(', ')}.`] : []),
+          ];
           const textEdits = Boolean(args.replacements && Object.keys(args.replacements).length)
             || Boolean(args.metadata && Object.values(args.metadata).some(Boolean)) || Boolean(args.notes?.length);
           const linesSet = lineEdits.length
@@ -1250,7 +1269,7 @@ export function hyperBotArtifactTools(
           const { sentence: lineSentence, ...lineChanges } = lineSummary ?? { sentence: '' };
           const changed = replaceSummary || lineSummary ? {
             ...replaceSummary,
-            summary: [lineSentence, replaceSummary?.summary ?? 'All other text is unchanged. Describe only these changes to the owner.'].filter(Boolean).join(' '),
+            summary: [lineSentence, ...alsoSet, replaceSummary?.summary ?? 'All other text is unchanged. Describe only these changes to the owner.'].filter(Boolean).join(' '),
             ...lineChanges,
             ...(severalLines.length && { sameTextOnSeveralLines: severalLines, note: SEVERAL_LINES_NOTE }),
           } : undefined;
