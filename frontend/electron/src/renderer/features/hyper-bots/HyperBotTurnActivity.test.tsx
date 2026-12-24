@@ -248,15 +248,18 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     expect(container.querySelector('.hb-cot-steps-pill')?.textContent).toContain('1/2 steps');
     expect(container.querySelector('.hyper-agent-plan')).not.toBeNull();
 
-    // Grouped headline combines explore + edit naturally, never shows "(allowed by policy)"
-    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Explored files, edited files');
+    // Grouped headline combines explore + edit naturally, never shows "(allowed by policy)"; the edit is still running.
+    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Explored files, editing files…');
     const rows = [...container.querySelectorAll('.hb-cot-row')];
     expect(rows).toHaveLength(2);
     expect(rows[0]!.textContent).toContain('Analyzed');
     expect(rows[0]!.textContent).toContain('Q4_budget.xlsx');
     expect(rows[0]!.textContent).not.toContain('Read a bot file');
     expect(rows[0]!.textContent).not.toContain('allowed by policy');
-    expect(rows[1]!.textContent).toContain('Edited');
+    // A running edit has not edited anything yet.
+    expect(rows[1]!.textContent).toContain('Editing');
+    expect(rows[1]!.textContent).not.toContain('Edited');
+    expect(rows[1]!.querySelector('.hb-cot-row__eye')).toBeNull();
     expect(rows[1]!.textContent).toContain('report.md');
     expect(rows[1]!.querySelector('.hb-cot-diff--add')?.textContent).toBe('+14');
     expect(rows[1]!.querySelector('.hb-cot-diff--del')?.textContent).toBe('-3');
@@ -355,6 +358,10 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     // Click Level 0 to expand thoughts & tool cluster
     act(() => l0.click());
     expect(l0.getAttribute('aria-expanded')).toBe('true');
+    // Finished reasoning shows one line until it is opened.
+    expect(container.querySelector('.hb-cot-thought__preview')?.textContent).toContain('inspect notes.md');
+    expect(container.querySelector('.hb-cot-thought__text')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('.hb-cot-thought__toggle')!.click());
     expect(container.querySelector('.hb-cot-thought__text')?.textContent).toContain('inspect notes.md');
     const rows = [...container.querySelectorAll('.hb-cot-row')];
     expect(rows).toHaveLength(2);
@@ -470,7 +477,7 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     });
 
     expect(container.querySelectorAll('.hb-cot-thought')).toHaveLength(1);
-    expect(container.querySelector('.hb-cot-thought__text')?.textContent).toBe(
+    expect(container.querySelector('.hb-cot-thought__preview')?.textContent).toBe(
       'Checking Staffing!E18 variance before patching.',
     );
   });
@@ -598,6 +605,7 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     const { container } = mountActivity({ run });
     const l0 = container.querySelector<HTMLButtonElement>('.hb-cot-toggle--l0')!;
     act(() => l0.click());
+    act(() => container.querySelector<HTMLButtonElement>('.hb-cot-thought__toggle')!.click());
 
     const paragraphs = [...container.querySelectorAll('.hb-cot-thought__text')];
     expect(paragraphs).toHaveLength(2);
@@ -610,5 +618,103 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     const cotCss = readFileSync('src/renderer/features/hyper-bots/HyperBotCoT.css', 'utf8');
     expect(cotCss).toContain('.hb-cot-label');
     expect(cotCss).toContain('text-overflow: ellipsis');
+  });
+});
+
+// Failures seen with a small free model (docs/HYPER_BOT_FAILURES.md), replayed without a model.
+describe('Hyper-Bot turn state matches what really happened', () => {
+  it('N9: a file row claims Edited only when the edit is done, and a template save says Saved template', () => {
+    const edit = (status: 'running' | 'done' | 'failed' | 'denied', uncertain?: boolean) =>
+      hyperBotFormatToolRow({ tool: 'bot_artifact_edit', args: { outputName: 'Erin.docx', action: 'rewrite' }, status, uncertain }).verb;
+    expect(edit('running')).toBe('Editing');
+    expect(edit('failed')).toBe('Could not edit');
+    expect(edit('denied')).toBe('Could not edit');
+    expect(edit('failed', true)).toBe('May have edited');
+    expect(edit('done')).toBe('Edited');
+    expect(hyperBotFormatToolRow({ tool: 'bot_artifact_create', args: { name: 'Erin.docx' }, status: 'running' }).verb).toBe('Creating');
+    const template = hyperBotFormatToolRow({
+      tool: 'bot_artifact_template_create',
+      args: { name: 'reference.docx', templateName: 'Solar Letter' },
+      status: 'done',
+    });
+    expect(template.verb).toBe('Saved template');
+    expect(template.target).toBe('Solar Letter');
+    expect(hyperBotFormatToolRow({ tool: 'bot_artifact_template_create', args: { name: 'reference.docx' }, status: 'running' }).verb).toBe('Saving template');
+  });
+
+  it('N9: a failed or unknown edit shows no Edited verb, no preview eye and no "Edited files" heading', () => {
+    const tool = (n: number, status: 'done' | 'failed'): HyperAgentTraceEntry => ({
+      kind: 'tool', id: 'tool-' + n, step: 1, callId: 'call_' + n, approvalId: id(n), tool: 'bot_artifact_edit',
+      title: 'Edit Erin.docx', target: 'Erin.docx', args: { outputName: 'Erin.docx' }, status, startedAt: 1_000, finishedAt: 2_000, durationMs: 1_000,
+    } as HyperAgentTraceEntry);
+    const run = makeRun({ status: 'failed', startedAt: 1_000, finishedAt: 3_000, durationMs: 2_000, trace: [tool(7, 'failed'), tool(8, 'failed')] });
+    const approvals = [
+      makeApproval(7, { tool: 'bot_artifact_edit', access: 'write', status: 'failed', error: 'Stopped before saving; no file was created.', args: { outputName: 'Erin.docx' } }),
+      makeApproval(8, { tool: 'bot_artifact_edit', access: 'write', status: 'unknown', error: 'Timed out.', args: { outputName: 'Erin.docx' } }),
+    ];
+    const { container } = mountActivity({ run, approvals });
+    act(() => container.querySelector<HTMLButtonElement>('.hb-cot-toggle--l0')!.click());
+    const rows = [...container.querySelectorAll('.hb-cot-row')];
+    expect(rows.map(row => row.querySelector('.hb-cot-row__verb')?.textContent)).toEqual(['Could not edit', 'May have edited']);
+    expect(container.querySelector('.hb-cot-row__eye')).toBeNull();
+    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Not completed');
+  });
+
+  it('N9: a group headline names finished steps in the past and running ones in the present', () => {
+    expect(hyperBotToolGroupHeadline(['explore', 'edit'], true, undefined, new Set(['edit']))).toBe('Explored files, editing files…');
+    expect(hyperBotToolGroupHeadline(['explore', 'edit'], false)).toBe('Explored files, edited files');
+    expect(hyperBotToolGroupHeadline(['edit'], true, undefined, new Set(['edit']))).toBe('Editing files…');
+  });
+
+  it('N30: the waiting header names the bot and says a template choice is needed', () => {
+    stubEvents();
+    const run = makeRun({
+      status: 'waiting_approval',
+      templatePicker: {
+        id: id(70), name: 'Erin.docx', format: 'docx',
+        options: [{ templateId: 'artifact-template-solar-letter', name: 'Solar Letter', description: 'Letter', extension: 'docx', size: 1200 }],
+      },
+      trace: [{ kind: 'thought', id: 'th-w', step: 1, text: 'The owner wants a letter.', startedAt: 0, finishedAt: 1_000 }],
+    });
+    const { container } = mountActivity({ run });
+    const header = container.querySelector('.hb-cot-l0')!;
+    expect(header.textContent).toContain('Scout');
+    expect(header.textContent).toContain('needs you to choose a template');
+    expect(header.textContent).not.toContain('approval');
+  });
+
+  it('N30: a waiting approval names the bot in a direct chat too', () => {
+    stubEvents();
+    const run = makeRun({ status: 'waiting_approval', trace: [{ kind: 'thought', id: 'th-a', step: 1, text: 'Ready to create the issue.', startedAt: 0, finishedAt: 1_000 }] });
+    const { container } = mountActivity({ run, approvals: [makeApproval(5, { tool: 'jira_create_issue', access: 'write', status: 'pending', decidedBy: null })] });
+    expect(container.querySelector('.hb-cot-l0')?.textContent).toContain('is waiting for your approval');
+    expect(container.querySelector('.hb-cot-actor')?.textContent).toBe('Scout');
+  });
+
+  it('N31: finished long reasoning in a live turn folds to one line and the live header stays in view', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
+    const bus = stubEvents();
+    const run = makeRun({ startedAt: Date.now() });
+    const scope = { kind: 'bot-run' as const, id: run.id, roomId: run.roomId, botId: run.botId };
+    const { container } = mountActivity({ run });
+    const long = Array.from({ length: 12 }, (_, i) => `Wait, paragraph ${i + 1} weighs the instructions again.`).join('\n\n');
+    bus.emit({ type: 'agent', roomId: run.roomId, runId: run.id, event: { kind: 'thought.started', step: 1, thoughtId: 'long', seq: 1, at: Date.now(), scope } });
+    bus.emit({ type: 'agent', roomId: run.roomId, runId: run.id, event: { kind: 'thought.delta', step: 1, thoughtId: 'long', text: long, seq: 2, at: Date.now(), scope } });
+    // While it streams the reasoning is visible.
+    expect(container.querySelectorAll('.hb-cot-thought__text')).toHaveLength(12);
+    bus.emit({ type: 'agent', roomId: run.roomId, runId: run.id, event: { kind: 'thought.completed', step: 1, thoughtId: 'long', text: long, durationMs: 4_000, seq: 3, at: Date.now(), scope } });
+    expect(container.querySelector('.hb-cot-turn')?.classList.contains('is-active')).toBe(true);
+    expect(container.querySelectorAll('.hb-cot-thought__text')).toHaveLength(0);
+    const toggle = container.querySelector<HTMLButtonElement>('.hb-cot-thought__toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toBe('Wait, paragraph 1 weighs the instructions again.');
+    act(() => toggle.click());
+    expect(container.querySelectorAll('.hb-cot-thought__text')).toHaveLength(12);
+    expect(toggle.textContent).toBe('Hide reasoning');
+
+    const css = readFileSync('src/renderer/features/hyper-bots/HyperBotCoT.css', 'utf8').replace(/\r\n/g, '\n');
+    expect(css).toMatch(/\.hb-cot-turn\.is-active > \.hb-cot-l0,\n\[data-hyper-bot\] \.hb-cot-turn\.is-waiting > \.hb-cot-l0 \{\n  position: sticky;/);
+    expect(css).toMatch(/\.hb-cot-thought--done \.hb-cot-thought__body \{[^}]*max-height: 320px;/);
   });
 });

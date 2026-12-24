@@ -39,9 +39,13 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
   const [open, setOpen] = useState(() => thought.streaming);
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  // Reasoning stays open while it streams and folds to one line when it finishes, so the turn header and Stop stay in view.
+  const wasStreaming = useRef(thought.streaming);
   useEffect(() => {
     if (thought.streaming) setOpen(true);
-  }, [thought.streaming]);
+    else if (wasStreaming.current && !standalone) setOpen(false);
+    wasStreaming.current = thought.streaming;
+  }, [thought.streaming, standalone]);
 
   useEffect(() => {
     if (thought.streaming && bodyRef.current) {
@@ -74,7 +78,26 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
   );
 
   if (!standalone) {
-    return <div className="hb-cot-thought">{prose}</div>;
+    if (thought.streaming) return <div className="hb-cot-thought">{prose}</div>;
+    const preview = paragraphs[0]!.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/\s+/g, ' ');
+    return (
+      <div className="hb-cot-thought hb-cot-thought--done" data-open={open || undefined}>
+        <button
+          type="button"
+          className="hb-cot-thought__toggle"
+          aria-expanded={open}
+          onClick={() => setOpen(v => !v)}
+        >
+          <ChevronRight size={12} aria-hidden="true" className="hb-cot-chevron hyper-mirror-icon" />
+          {open ? (
+            <span className="hb-cot-thought__toggle-label">{tr('hyperBots.cot.hideReasoning')}</span>
+          ) : (
+            <span className="hb-cot-thought__preview" dir={direction ?? 'auto'}>{preview}</span>
+          )}
+        </button>
+        {open && prose}
+      </div>
+    );
   }
 
   const label = thought.streaming
