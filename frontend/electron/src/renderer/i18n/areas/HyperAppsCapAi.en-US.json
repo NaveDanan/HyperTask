@@ -2,7 +2,25 @@
   "hyperApps": {
     "cap": {
       "ai": {
-        "name": "AI"
+        "name": "AI",
+        "grant": "Use the AI model at {host}",
+        "ask": {
+          "title": "Use your AI model?",
+          "remote": "What this app sends goes to {host}, the AI model set up in HyperTask.",
+          "local": "What this app sends stays on this computer: the AI model set up in HyperTask runs at {host}.",
+          "what": "The app sends its own instructions with the text and images it chooses. Answers come back only to this app.",
+          "limits": "Up to {burst} requests in 10 minutes and {day} a day. You can remove access under Access.",
+          "where": "Sent to",
+          "model": "Model",
+          "online": "This app can also reach the internet, so it could pass answers on.",
+          "allow": "Allow AI"
+        },
+        "panel": {
+          "model": "Model {model} at {host}",
+          "modelLocal": "Model {model} on this computer ({host})",
+          "none": "No AI model is set up in HyperTask",
+          "usage": "{used} of {limit} requests in the last 24 hours"
+        }
       }
     }
   }

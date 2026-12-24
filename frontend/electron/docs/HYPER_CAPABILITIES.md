@@ -240,7 +240,7 @@ at a time per app, with buttons that ignore clicks for the first 600 ms.
 | database | a per-app SQLite database: `db.query`, `db.write`, `db.schema`, `useTable` |
 | documents | Excel, Word, CSV and PDF: read, make and edit documents |
 | vision | `vision.cutout {data}` -> `{data}` for `removeBackground` |
-| ai | `ai.run`, `useAI` through the configured model, asked once per app |
+| ai | `ai.run {prompt, input?, shape?, images?}` -> text, or a value in `shape` with one repair turn; `useAI`. Only through the model set up in Settings → Connections → AI endpoint. Asked once per app and endpoint host (grant `ai:<host>`, so a new endpoint asks again); the card names the host and says when it is this computer. Every request needs a click in the app within 10 minutes; draft runs, preview refuses. Text streams as progress data. Images are redrawn in the frame at 1024 px and typed by their bytes in main. Limits: 30 requests per 10 minutes, 300 and 2 million characters a day per app (`<account>/ai-usage.json`), 2 at once, 180 s. Errors `modelUnavailable modelBusy modelFailed budget budgetToday noVision unsupportedImage badReply emptyReply refused` |
 | reminders | `remind.set`, `remind.list`, `remind.cancel`, `useReminders`; notifications while HyperTask runs (none after Quit; missed ones are reported at the next start) |
 | data | `data.read`, `data.write` over HyperTask tasks, events, projects and contacts; each write is confirmed |
 | internet | `net.fetch` through a broker: one origin at a time, asked once per origin |
