@@ -3335,4 +3335,37 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       expect(store.listRuns()[0]!.status).not.toBe('done');
     } finally { await runtime.stop(); }
   });
+
+// N29: a managed rewrite publishes only after validation, so a Stop before its save step saved nothing.
+describe.each([
+ ['stops when its signal aborts', false, false],
+ ['keeps running after Stop', true, false],
+ ['had reached its save step', true, true],
+] as const)('Stop during an Office rewrite that %s', (_label, ignoresAbort, reachedSave) => {
+ test(reachedSave ? 'stays unknown' : 'is failed and says nothing was saved', async () => {
+  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+  let release!:()=>void;
+  edit.run=async(_args,signal,_fingerprint,options)=>{
+   edit.runs++;
+   if(reachedSave)options?.beforeFileWrite?.();
+   await new Promise<void>((resolve,reject)=>{release=resolve;if(!ignoresAbort)signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true});});
+   return {ok:true};
+  };
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('managed','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'out.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+  runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the reference.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+  const post=await runtime.post({roomId:'dm-scout',text:'Rewrite the Word reference.',clientMessageId:randomUUID()});
+  await vi.waitFor(()=>expect(store.listApprovals()[0]?.status).toBe('executing'),{timeout:10000});
+  await runtime.stopRun(post.runs[0]!.id);
+  const approval=store.listApprovals()[0]!;
+  if(reachedSave){
+   expect(approval.status).toBe('unknown');
+  } else {
+   expect(approval).toMatchObject({status:'failed',error:'Stopped before saving; no file was created.'});
+   expect(approval.result).toContain('no file was created');
+  }
+  release();await runtime.idle();
+  expect(store.listApprovals()[0]?.status).toBe(reachedSave?'unknown':'failed');
+  await runtime.stop();
+ }, 15000);
 });

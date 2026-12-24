@@ -168,15 +168,19 @@ export function HyperBotTurnActivity({
   }
 
   const liveStatusText = live.active ? live.liveStatus?.trim() || undefined : undefined;
+  // What the bot waits for: an answer, a template choice or an approval. The header always names the bot.
+  const waitingText = askingSecret
+    ? tr('hyperBots.chat.awaitsAnswer')
+    : waitingTemplate
+      ? tr('hyperBots.chat.awaitsTemplate')
+      : tr('hyperBots.chat.awaitsApproval');
   const headerLabel = (() => {
     if (live.active) {
       if (liveStatusText) return liveStatusText;
       if (live.thinking && !hasTools) return tr('hyperBots.cot.thinking');
       return tr('hyperBots.cot.working');
     }
-    if (live.waiting) {
-      return askingSecret ? tr('hyperBots.chat.awaitsAnswer') : tr('hyperBots.chat.awaitsApproval');
-    }
+    if (live.waiting) return waitingText;
     const dur = hyperAgentFormatDuration(elapsedMs);
     if (!hasTools && hasThoughts) return tr('hyperBots.cot.thoughtFor', { namedArgs: { duration: dur } });
     return tr('hyperBots.cot.workedFor', { namedArgs: { duration: dur } });
@@ -211,11 +215,7 @@ export function HyperBotTurnActivity({
             ) : (
               <span className={cn('hb-cot-status-text', live.active && live.thinking && 'hb-cot-shimmer')}>
                 <bdi>{botName}</bdi>{' '}
-                {askingSecret
-                  ? tr('hyperBots.chat.awaitsAnswer')
-                  : live.waiting
-                    ? tr('hyperBots.chat.awaitsApproval')
-                    : tr('hyperBots.chat.working')}
+                {askingSecret || live.waiting ? waitingText : tr('hyperBots.chat.working')}
               </span>
             )}
           </span>
@@ -228,7 +228,7 @@ export function HyperBotTurnActivity({
             onClick={() => setOpen(v => !v)}
           >
             {live.active && <HyperBotSpinner size={14} tone="accent" />}
-            {showBotName && <bdi className="hb-cot-actor">{botName}</bdi>}
+            {(showBotName || (live.waiting && !live.active)) && <bdi className="hb-cot-actor">{botName}</bdi>}
             <span
               className={cn('hb-cot-label', live.active && live.thinking && 'hb-cot-shimmer')}
               dir={liveStatusText ? 'auto' : undefined}
