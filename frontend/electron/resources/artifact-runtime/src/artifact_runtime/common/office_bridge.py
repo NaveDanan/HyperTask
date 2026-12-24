@@ -88,7 +88,12 @@ def _powerpoint(input_path: Path, output_path: Path) -> None:
 
     app = win32com.client.DispatchEx("PowerPoint.Application")
     presentation = None
+    alerts = None
     try:
+        try:
+            alerts = app.DisplayAlerts
+        except Exception:  # noqa: BLE001
+            pass
         try:
             # ppAlertsNone is 1 (0 is not a valid level): a damaged deck then fails to open
             # instead of leaving a repair prompt that blocks every later PowerPoint render.
@@ -113,6 +118,8 @@ def _powerpoint(input_path: Path, output_path: Path) -> None:
             # PowerPoint runs one instance per session: leave it to presentations others opened.
             if app.Presentations.Count == 0:
                 app.Quit()
+            elif alerts is not None:
+                app.DisplayAlerts = alerts
         except Exception:  # noqa: BLE001
             pass
 

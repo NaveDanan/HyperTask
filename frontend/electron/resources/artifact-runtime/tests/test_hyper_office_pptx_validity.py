@@ -247,6 +247,35 @@ def test_layout_check_refuses_a_copy_only_another_program_could_render(tmp_path,
     assert [issue["type"] for issue in result["issues"]] == ["render"]
 
 
+def test_layout_check_renders_again_when_one_side_fell_back_once(tmp_path, monkeypatch):
+    """Office can fail once (PowerPoint busy in another session): that side is rendered again
+    before the copy is refused, whichever side it was."""
+    source = _text_box(tmp_path / "deck.pptx", "Launch day with the team")
+    candidate = tmp_path / "candidate.pptx"
+    plan = _plan(tmp_path, source, "with the team", "with the crew")
+    hyper_apply_office_blocks(
+        source, json.loads(plan.read_text(encoding="utf-8")), candidate, kind="pptx"
+    )
+    monkeypatch.setattr("artifact_runtime.common.hyper_office_layout._pdf_data", lambda _: [])
+    for fails in (source, candidate):
+        failed = []
+
+        def render(path, outdir, fails=fails, failed=failed, **_kwargs):
+            outdir.mkdir(parents=True, exist_ok=True)
+            target = outdir / (Path(path).stem + ".pdf")
+            target.write_bytes(b"%PDF-1.4\n")
+            if Path(path) == fails and not failed:
+                failed.append(path)
+                return target, "libreoffice"
+            return target, "microsoft-office"
+
+        monkeypatch.setattr("artifact_runtime.common.hyper_office_layout.convert_to_pdf", render)
+        result = hyper_check_office_layout(
+            source, candidate, plan, tmp_path / ("check-" + fails.stem), kind="pptx"
+        )
+        assert failed and "render" not in [issue["type"] for issue in result["issues"]], fails
+
+
 def test_rewrite_validation_refuses_a_run_with_two_texts(tmp_path):
     source = _text_box(tmp_path / "deck.pptx", "Launch day with the team")
     candidate = tmp_path / "candidate.pptx"
@@ -303,6 +332,8 @@ def test_powerpoint_bridge_turns_alerts_off_and_leaves_a_shared_powerpoint_runni
     collection = Presentations()
 
     class App:
+        DisplayAlerts = 2  # ppAlertsAll, PowerPoint's own setting
+
         @property
         def Presentations(self):
             return collection
@@ -322,6 +353,8 @@ def test_powerpoint_bridge_turns_alerts_off_and_leaves_a_shared_powerpoint_runni
     office_bridge._powerpoint(tmp_path / "deck.pptx", tmp_path / "deck.pdf")
     assert ("DisplayAlerts", 1) in calls
     assert "quit" not in calls
+    # Left running for others, PowerPoint gets its own alert level back.
+    assert calls[-1] == ("DisplayAlerts", 2)
     collection.Count = 0
     calls.clear()
     office_bridge._powerpoint(tmp_path / "deck.pptx", tmp_path / "deck.pdf")
@@ -402,3 +435,30 @@ def test_inherited_right_to_left_title_keeps_its_alignment_and_the_check_sees_a_
     result = hyper_check_office_layout(source, flipped, plan, tmp_path / "check", kind="pptx")
     assert not result["ok"]
     assert [issue["type"] for issue in result["issues"]] == ["structure"]
+
+
+def test_english_written_over_english_in_a_right_to_left_deck_keeps_its_place(tmp_path):
+    """Only Hebrew reads the inherited direction: an English paragraph in a deck whose master
+    is right-to-left (as in Hebrew-edition PowerPoint) is not flipped to the left."""
+    deck = Presentation()
+    master = deck.slide_master._element
+    styles = master.find("{http://schemas.openxmlformats.org/presentationml/2006/main}txStyles")
+    for style in styles:
+        for level in style:
+            if level.tag.startswith(A + "lvl"):
+                level.set("algn", "r")
+                level.set("rtl", "1")
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "Q3 Results"
+    slide.placeholders[1].text = "Revenue grew in Q3"
+    source = tmp_path / "deck.pptx"
+    deck.save(source)
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(
+        source,
+        {"Q3 Results": "Final Results", "Revenue grew in Q3": "Revenue fell sharply"},
+        out,
+        kind="pptx",
+    )
+    assert _texts(out)[:2] == ["Final Results", "Revenue fell sharply"]
+    assert [p.find(A + "pPr") for p in _xml(out).iter(A + "p")][:2] == [None, None]
