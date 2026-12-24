@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HyperAppBytes, hyperAppContract, type HyperAppCallReply, type HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
+import { HYPER_APP_TRANSFER_LIMITS, type HyperAppTransferLimits } from './HyperAppTransfer';
 import { hyperAppMain, type HyperAppServices } from './HyperAppMain';
 
 const electron = vi.hoisted(() => ({ downloads: '', userData: '', showSaveDialog: vi.fn(), showOpenDialog: vi.fn() }));
@@ -198,12 +199,12 @@ describe('the file library through the host', () => {
   const appId = randomUUID();
   beforeEach(() => { elsewhere.bytes = 0; });
 
-  function setup() {
+  function setup(transfer?: HyperAppTransferLimits) {
     const events: HyperAppCapabilityEvent[] = [];
     const sender: HyperAppSender = { id: 2, send: (_channel, event) => { events.push(event as HyperAppCapabilityEvent); }, isDestroyed: () => false };
     const host = createHyperAppHost({
       modules: [hyperAppFilesMain, other], services: { supportDirectory: support, window: () => window } as unknown as HyperAppServices,
-      trusted: { isTrustedSender: () => true }, identity: async () => ({ authType: 1, userId: '1', workspaceId: 'w' }), log: () => {},
+      trusted: { isTrustedSender: () => true }, identity: async () => ({ authType: 1, userId: '1', workspaceId: 'w' }), log: () => {}, transfer,
     });
     const op = (raw: object) => host.handle({ sender }, raw) as Promise<{ ok: boolean; value?: any; error?: string }>;
     const open = async () => (await op({ op: 'open', appId, name: 'Test', workspaceId: 'w', locale: 'en-US' })).value.session as string;
@@ -238,6 +239,20 @@ describe('the file library through the host', () => {
     expect(await value(call(later, 'saved', 'library.usage', {}))).toEqual({ used: 5, quota: 500 * 1024 * 1024, count: 1 });
     expect(await call(later, 'saved', 'library.put', { name: '../x.txt' }, 'x')).toEqual({ ok: false, error: 'badRequest' });
     expect(await call(later, 'saved', 'library.get', { id: randomUUID() })).toEqual({ ok: false, error: 'notFound' });
+  });
+
+  it('answers busy to file reads in parallel past the bytes not read yet, and frees the room once read', async () => {
+    const { open, call, value, op } = setup({ ...HYPER_APP_TRANSFER_LIMITS, offers: 15 });
+    const session = await open();
+    const a = await value(call(session, 'saved', 'library.put', { name: 'a.txt' }, '0123456789'));
+    const b = await value(call(session, 'saved', 'library.put', { name: 'b.txt' }, 'abcdefghij'));
+    const [first, second] = await Promise.all([call(session, 'saved', 'library.get', { id: a.id }), call(session, 'saved', 'library.get', { id: b.id })]);
+    const held = first.ok ? first : second;
+    if (!held.ok) throw new Error('both reads were refused');
+    expect(first.ok ? second : first).toEqual({ ok: false, error: 'busy' });
+    await op({ op: 'read', session, handle: held.blobs[0]!.handle, offset: 0 });
+    // Reading a file is safe to ask again: once the first is read, the refused one succeeds.
+    expect(await call(session, 'saved', 'library.get', { id: (first.ok ? b : a).id })).toMatchObject({ ok: true });
   });
 
   it('holds draft changes until Save app, drops them on Cancel, and keeps previews apart', async () => {
