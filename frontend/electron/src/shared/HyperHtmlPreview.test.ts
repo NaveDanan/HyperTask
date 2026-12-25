@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { afterEach, expect, it } from 'vitest';
-import { HYPER_HTML_PREVIEW_LINK_GUARD as GUARD, hyperHtmlPreviewDocument } from './HyperHtmlPreview';
+import { HYPER_HTML_PREVIEW_ALLOW, HYPER_HTML_PREVIEW_LINK_GUARD as GUARD, hyperHtmlPreviewDocument, hyperHtmlPreviewKey, hyperHtmlPreviewUrl } from './HyperHtmlPreview';
 
 type Element = DefaultTreeAdapterMap['element'];
 const child = (node: { childNodes: DefaultTreeAdapterMap['childNode'][] }, tag: string) => node.childNodes.find(item => 'tagName' in item && item.tagName === tag) as Element;
@@ -52,4 +52,15 @@ it('cancels clicks on links that leave the page and keeps links within it', () =
   };
   for (const id of ['out', 'inner', 'relative', 'blank', 'bad', 'area', 'svg', 'svgText', 'xlink']) expect(cancelled(id), id).toBe(true);
   for (const id of ['top', 'named', 'self', 'none', 'xlinkHash']) expect(cancelled(id), id).toBe(false);
+});
+
+it('gives each page its own host and reads its key back only from that exact form', () => {
+  expect(hyperHtmlPreviewUrl('k1')).toBe('hyper-app://preview-k1/');
+  expect(hyperHtmlPreviewKey(hyperHtmlPreviewUrl('k1'))).toBe('k1');
+  for (const url of ['hyper-app://preview-/', 'hyper-app://preview-k1/x', 'hyper-app://sandbox/k1', 'https://preview-k1/', 'hyper-app://previewk1/', 'not a url'])
+    expect(hyperHtmlPreviewKey(url)).toBeNull();
+});
+
+it('lets the page take keyboard focus only after the owner clicks it', () => {
+  expect(HYPER_HTML_PREVIEW_ALLOW.split(';').map(rule => rule.trim())).toContain("focus-without-user-activation 'none'");
 });

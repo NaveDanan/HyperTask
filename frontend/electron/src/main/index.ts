@@ -106,6 +106,7 @@ import { SharedPreferences, hyperPrefsChanges } from './prefs';
 import { restoreWindowBounds, trackWindowBounds } from './window-state';
 import { registerSettingsIpc } from './settings-ipc';
 import { registerHyperWebPermissions } from './HyperWebPermissions';
+import { hyperBlockedFrameRequest, hyperRendererOrigin, registerHyperDownloadGuard } from './HyperFrameGuards';
 
 const DEEP_LINK_SCHEME = 'hypertask-flutter';
 
@@ -114,6 +115,9 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'io.hyp
 
 // Allow WebAudio/AudioWorklet capture to resume immediately when triggered via global hotkey IPC.
 app.commandLine?.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Lets a frame's `focus-without-user-activation 'none'` take effect, so an HTML preview cannot pull the keyboard
+// away from the app's text boxes (HyperHtmlPreview.ts). Frames without that policy are unaffected.
+app.commandLine?.appendSwitch('enable-blink-features', 'BlockingFocusWithoutUserActivation');
 
 /**
  * Flutter's getApplicationSupportDirectory(): `%APPDATA%\<CompanyName>\<ProductName>` on
@@ -826,10 +830,12 @@ if (!app.requestSingleInstanceLock()) {
   registerHyperAppScheme();
   app.whenReady().then(async () => {
     registerHyperAppSandboxHost(trustedWindows);
-    // SelfHostedPolicy.installNetworkPolicy: no request may reach Hypertask hosted services.
+    // SelfHostedPolicy.installNetworkPolicy: no request may reach Hypertask hosted services. A session takes one
+    // listener, so it also refuses web requests from hyper-app: frames, which a real Alt+click on a link still sends.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: isVendorUrl(details.url) });
+      callback({ cancel: isVendorUrl(details.url) || hyperBlockedFrameRequest(details) });
     });
+    registerHyperDownloadGuard(session.defaultSession, hyperRendererOrigin(process.env.ELECTRON_RENDERER_URL, app.isPackaged));
     registerHyperWebPermissions(session.defaultSession, {
       isTrusted: contents => trustedWindows.hasWebContents(contents),
       clipboardOwned: () => hyperBotClipboardOwned(clipboard),

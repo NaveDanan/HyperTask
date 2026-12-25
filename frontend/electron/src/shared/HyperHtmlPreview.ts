@@ -1,6 +1,6 @@
 /**
  * Rendered HTML files in the Hyper-Bot file preview. A model writes these files, or the owner uploads them
- * from anywhere, so each page runs isolated: main serves it from `hyper-app://preview/<key>` (memory only,
+ * from anywhere, so each page runs isolated: main serves it from `hyper-app://preview-<key>/` (memory only,
  * bound to the window that asked), and the panel shows it in a frame with an opaque origin.
  *
  * What holds the page in:
@@ -11,6 +11,10 @@
  * - `Connection-Allowlist: ()` stops WebRTC, which `connect-src` does not cover.
  * - Main cancels any frame navigation that is not to a preview page the same window is serving, and the
  *   desktop renderer's `frame-src` stops it too, so links and redirects inside the page go nowhere.
+ * - Main refuses web requests from `hyper-app:` frames and their children, and downloads the app did not start
+ *   (main/HyperFrameGuards.ts): a real Alt+click or Alt+Enter on a link gets past everything above.
+ * - The frame may not take keyboard focus without a click in it, and gets no web permissions.
+ * - Each page has its own host and so its own process, which main ends if it is still running after its tab closed.
  * - The desktop renderer's CSP is unchanged: it already allows `hyper-app:` frames for Hyper Apps.
  */
 export const HYPER_HTML_PREVIEW_SANDBOX = 'allow-scripts';
@@ -45,7 +49,21 @@ export function hyperHtmlPreviewDocument(html: string) {
 /** The same limit as a file read for preview (HYPER_BOT_PREVIEW_BYTES); a decoded page is never longer. */
 export const HYPER_HTML_PREVIEW_LIMIT = 16 * 1024 * 1024;
 
-export const HYPER_HTML_PREVIEW_ORIGIN = 'hyper-app://preview/';
+/**
+ * Each page is served from its own host, `hyper-app://preview-<key>/`, so it gets a renderer process of its own: a page
+ * that loops forever cannot hold up the next preview, and main can end that process alone (HyperAppSandboxHost.ts).
+ */
+export function hyperHtmlPreviewUrl(key: string) {
+  return `hyper-app://preview-${key}/`;
+}
+
+/** The page key of a preview URL, or null for anything else (another host, or a path other than the page). */
+export function hyperHtmlPreviewKey(raw: string): string | null {
+  let url: URL;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== 'hyper-app:' || !url.hostname.startsWith('preview-') || url.pathname !== '/') return null;
+  return url.hostname.slice('preview-'.length) || null;
+}
 
 export const HYPER_HTML_PREVIEW_PAGE_CSP = [
   "default-src 'none'",
@@ -65,7 +83,7 @@ export const HYPER_HTML_PREVIEW_PAGE_CSP = [
   `sandbox ${HYPER_HTML_PREVIEW_SANDBOX}`,
 ].join('; ');
 
-/** Headers for every `hyper-app://preview/*` response, found or not. */
+/** Headers for every `hyper-app://preview-*` response, found or not. */
 export function hyperHtmlPreviewHeaders(): Record<string, string> {
   return {
     'content-type': 'text/html; charset=utf-8',
@@ -78,4 +96,6 @@ export function hyperHtmlPreviewHeaders(): Record<string, string> {
 }
 
 /** Permissions the frame never gets, whatever the page asks for. */
-export const HYPER_HTML_PREVIEW_ALLOW = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'; hid 'none'; bluetooth 'none'";
+// focus-without-user-activation takes effect with the BlockingFocusWithoutUserActivation Blink feature (main/index.ts):
+// the page cannot move the keyboard into itself while the person types in the app.
+export const HYPER_HTML_PREVIEW_ALLOW = "focus-without-user-activation 'none'; camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'; hid 'none'; bluetooth 'none'";
