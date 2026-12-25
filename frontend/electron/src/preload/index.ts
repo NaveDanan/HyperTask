@@ -174,6 +174,7 @@ const api: HypertaskApi = {
   hyperApps: {
     buildRun: input => ipcRenderer.invoke(Apps.buildRun, input),
     openSandbox: (input) => ipcRenderer.invoke(Apps.openSandbox, input),
+    openHtmlPreview: input => ipcRenderer.invoke(Apps.openHtmlPreview, input),
     build: input => ipcRenderer.invoke(Apps.build, input),
     cancel: id => ipcRenderer.invoke(Apps.cancel, id),
     onProgress: listener => on(Apps.progress, listener),
