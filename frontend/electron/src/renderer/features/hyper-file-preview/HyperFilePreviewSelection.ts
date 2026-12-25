@@ -111,8 +111,11 @@ export class HyperFilePreviewSelection {
     return { rows, firstLine, start, end: this.#lineEnd(Number(last.dataset.line) - 1) };
   }
 
-  /** `inRow` is false for a point between rows, which is where an unmounted row leaves one. */
-  #offsetOf(point: Point, side: 'start' | 'end', mounted: Mounted) {
+  /**
+   * `inRow` is false for a point between rows, which is where an unmounted row leaves one. A point at the drawn end
+   * of a cut row stands for the line's end, with `drawn` the offset of the drawn end itself.
+   */
+  #offsetOf(point: Point, side: 'start' | 'end', mounted: Mounted): { inRow: boolean; offset: number; drawn?: number; lineStart?: number } {
     const row = rowOf(point.node);
     const range = document.createRange();
     if (row) {
@@ -121,8 +124,8 @@ export class HyperFilePreviewSelection {
       range.setEnd(point.node, point.offset);
       const start = this.#starts[line] ?? this.#text.length;
       const column = range.toString().length;
-      // A cut row draws only the start of its line, so its end stands for the line's end.
-      if (row.dataset.cut !== undefined && column >= (row.textContent?.length ?? 0)) return { inRow: true, offset: this.#lineEnd(line) };
+      // A cut row draws only the start of its line, so its drawn end may stand for the line's end (#read decides).
+      if (row.dataset.cut !== undefined && column >= (row.textContent?.length ?? 0)) return { inRow: true, offset: this.#lineEnd(line), drawn: start + column, lineStart: start };
       return { inRow: true, offset: Math.min(start + column, this.#lineEnd(line)) };
     }
     range.setStart(point.node, point.offset);
@@ -173,8 +176,12 @@ export class HyperFilePreviewSelection {
       if (!afterRender) this.#ends = undefined;
       return mounted;
     }
-    const start = this.#offsetOf({ node: range.startContainer, offset: range.startOffset }, 'start', mounted);
-    const end = this.#offsetOf({ node: range.endContainer, offset: range.endOffset }, 'end', mounted);
+    let start = this.#offsetOf({ node: range.startContainer, offset: range.startOffset }, 'start', mounted);
+    let end = this.#offsetOf({ node: range.endContainer, offset: range.endOffset }, 'end', mounted);
+    // The undrawn rest of a cut line is taken only by a selection that covers the line from its start, or goes on
+    // past it; selecting the last drawn characters takes just those.
+    if (start.drawn !== undefined && end.offset <= start.offset) start = { inRow: true, offset: start.drawn };
+    if (end.drawn !== undefined && start.offset > end.lineStart!) end = { inRow: true, offset: end.drawn };
     const backward = selection.direction === 'backward';
     const previous = this.#ends;
     const keeps = (now: typeof start, was: number | undefined) =>

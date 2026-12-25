@@ -12,6 +12,8 @@ import { HyperFilePreviewSelection, hyperLineAt, hyperLineStarts } from './Hyper
 
 /** Tokenising more than this on the page's thread can stall the app; larger files show plain lines. */
 export const HYPER_FILE_PREVIEW_HIGHLIGHT_BYTES = 200_000;
+/** A longer line stays plain: tokenising one grows about quadratically (a 50,000-character base64 value in YAML took 8 s). */
+export const HYPER_FILE_PREVIEW_HIGHLIGHT_LINE = 2_000;
 /**
  * A row draws at most this much of its line, and is no wider. Laying out one line of a megabyte (minified JSON, a
  * one-line export) blocks the window for seconds, worse when wrapped or right to left. Copy and Save take the whole line.
@@ -66,7 +68,7 @@ function highlighter(language: string) {
     if (!Object.hasOwn(bundledLanguages, language)) return null;
     const { createJavaScriptRegexEngine } = await import('shiki/engine/javascript');
     const shiki = await createHighlighter({ themes: ['github-light', 'github-dark'], langs: [language as BundledLanguage], engine: createJavaScriptRegexEngine({ forgiving: true }) });
-    return { tokens: (code: string) => shiki.codeToTokens(code, { lang: language as BundledLanguage, themes: { light: 'github-light', dark: 'github-dark' }, defaultColor: 'light' }).tokens };
+    return { tokens: (code: string) => shiki.codeToTokens(code, { lang: language as BundledLanguage, themes: { light: 'github-light', dark: 'github-dark' }, defaultColor: 'light', tokenizeMaxLineLength: HYPER_FILE_PREVIEW_HIGHLIGHT_LINE }).tokens };
   }).catch(() => null);
   highlighters.set(language, promise);
   return promise;
@@ -106,7 +108,7 @@ const Line = memo(function Line({ number, text, tokens, prose, cutNotice }: { nu
     <span className="hfp-line__text" data-line={number} data-cut={cut ? '' : undefined} dir={prose ? 'auto' : undefined}>
       {drawnTokens ? drawnTokens.map((token, index) => <span key={index} style={token.htmlStyle as CSSProperties | undefined}>{token.content}</span>) : drawn}
     </span>
-    {cut && <span className="hfp-line__cut">{cutNotice}</span>}
+    {cut && <span className="hfp-line__cut" dir="auto">{cutNotice}</span>}
   </>;
 });
 

@@ -269,3 +269,33 @@ it('shows the file again when a long file on a later part is rewritten shorter',
 it('keeps Hebrew lines at the start of the view with word wrap off, not at the end of the longest line', () => {
   expect(css).toMatch(/\.hfp-source:not\(\.is-wrapped\) \.hfp-line__text \{[^}]*flex: 0 0 auto;/);
 });
+
+it('leaves a line too long to highlight quickly as plain text, and highlights the rest', async () => {
+  const value = Array.from({ length: 8_000 }, (_, index) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(index * 37) % 64]).join('');
+  const view = await render(`apiVersion: v1\nkind: Secret\ndata:\n  keystore.jks: ${value}\n`, 'secret.yaml');
+  const tokens = (line: number) => view.container.querySelectorAll(`[data-line="${line}"] span`).length;
+  for (let tries = 0; tries < 200 && tokens(1) < 2; tries++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(tokens(1)).toBeGreaterThan(1);
+  expect(tokens(4)).toBeLessThanOrEqual(1);
+  expect(view.container.querySelector('[data-line="4"]')!.textContent).toBe(`  keystore.jks: ${value}`);
+  view.unmount();
+}, 30_000);
+
+it('copies only the drawn characters selected at the end of a cut line, and the whole line when the selection covers it', async () => {
+  const line = 'alpha '.repeat(3_001);
+  const view = await render(line + '\nnext\n', 'cut.txt');
+  const row = view.container.querySelector<HTMLElement>('[data-line="1"]')!;
+  const node = row.firstChild!;
+  const copied = async (from: number, to: number) => {
+    await act(async () => {
+      document.getSelection()!.setBaseAndExtent(node, from, node, to);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    const copy = transferEvent('copy');
+    await act(async () => { row.dispatchEvent(copy.event); });
+    return copy.data['text/plain'];
+  };
+  expect(await copied(9_996, 10_000)).toBe(line.slice(9_996, 10_000));
+  expect(await copied(0, 10_000)).toBe(line);
+  view.unmount();
+});

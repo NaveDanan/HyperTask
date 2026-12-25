@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
+import { code, type HighlightOptions } from '@streamdown/code';
+import { HyperMarkdown, hyperMarkdownCode } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { hyperHeadingSlug } from '@/features/hyper-openbot/transcript/HyperMarkdownFragments';
 import HyperFilePreviewMarkdown, { hyperRenderedMarkdown } from './HyperFilePreviewMarkdown';
 import { hyperMaskMarkdownFrontmatter } from './HyperMarkdownFrontmatter';
@@ -116,4 +117,14 @@ it('gives repeated headings their own ids, so a link to the second one works', a
   const view = await mount(createElement(HyperFilePreviewMarkdown, { text: '## Intro\n\none\n\n## Intro\n\ntwo\n', label: 'twice.md' }));
   expect([...view.container.querySelectorAll('h2')].map(heading => heading.id)).toEqual(['user-content-intro', 'user-content-intro-1']);
   view.unmount();
+});
+
+it('shows a code block with a very long line plain, without highlighting it', () => {
+  const highlight = vi.spyOn(code, 'highlight').mockReturnValue(null);
+  const options = { language: 'yaml', themes: ['github-light', 'github-dark'] } as const satisfies Omit<HighlightOptions, 'code'>;
+  expect(hyperMarkdownCode.highlight({ ...options, code: `tls.crt: ${'QUJD'.repeat(1_000)}\nkind: Secret` })).toBeNull();
+  expect(highlight).not.toHaveBeenCalled();
+  hyperMarkdownCode.highlight({ ...options, code: 'kind: Secret' });
+  expect(highlight).toHaveBeenCalledTimes(1);
+  highlight.mockRestore();
 });
