@@ -11,6 +11,8 @@ export interface HyperAgentSampleInput {
   model: string; messages: HyperBotsChatMessage[]; tools: HyperBotsToolSpec[];
   toolChoice: 'auto' | 'required' | 'none' | { name: string }; maxOutputTokens: number;
   reasoning: boolean; stream: boolean; effort?: string; timeoutMs?: number;
+  /** With reasoning false: also turn off the provider's own default reasoning where the host takes that (OpenRouter). */
+  reasoningOff?: boolean;
   onDelta?(text: string): void;
   onThoughtDelta?(text: string): void;
 }

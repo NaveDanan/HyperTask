@@ -301,3 +301,38 @@ test('a time limit reached while the reply is still arriving is reported as a ti
   setTimeout(() => stop.abort(), 20);
   expect(await stopped).not.toMatchObject({ kind: 'timeout' });
 });
+
+// Recorded 2026-12-25: OpenRouter models think unless told not to, so a call sent without reasoning still spent its whole
+// answer budget on reasoning and was cut off. Turning it off changes how a model plans, so it is sent only when asked.
+test('a sample that asks for reasoning off says so on OpenRouter, and drops that for a model that needs reasoning', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const answer = { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] };
+  const mandatory = new Set(['needs-thinking']);
+  const fetchStub: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init!.body)) as Record<string, unknown>;
+    bodies.push(body);
+    if (mandatory.has(String(body.model)) && body.reasoning) return Response.json({ error: { message: 'Reasoning is mandatory for this endpoint and cannot be disabled.' } }, { status: 400 });
+    return Response.json(answer);
+  };
+  const plain = { ...none, messages: [{ role: 'user' as const, content: 'Plan' }], toolChoice: 'none' as const, maxOutputTokens: 1000, reasoning: false, stream: false };
+  const input = { ...plain, reasoningOff: true };
+  const router = engine('https://openrouter.ai/api/v1', '', { fetch: fetchStub });
+  // A call without reasoning that does not ask for it off keeps today's request.
+  await router.sample(plain, sig());
+  expect(bodies.at(-1)?.reasoning).toBeUndefined();
+  await router.sample(input, sig());
+  expect(bodies.at(-1)?.reasoning).toEqual({ enabled: false });
+  // A model that refuses it is asked once more without the field, and that is remembered for the route.
+  bodies.length = 0;
+  await router.sample({ ...input, model: 'needs-thinking' }, sig());
+  expect(bodies.map(body => body.reasoning)).toEqual([{ enabled: false }, undefined]);
+  bodies.length = 0;
+  await router.sample({ ...input, model: 'needs-thinking' }, sig());
+  expect(bodies.map(body => body.reasoning)).toEqual([undefined]);
+  // A call that asks for reasoning, and other hosts, are unchanged.
+  bodies.length = 0;
+  await router.sample({ ...input, reasoning: true }, sig());
+  expect(bodies.at(-1)?.reasoning).toBeUndefined();
+  await engine('https://example.test/v1', '', { fetch: fetchStub }).sample(input, sig());
+  expect(bodies.at(-1)?.reasoning).toBeUndefined();
+});

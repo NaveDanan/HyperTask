@@ -1359,6 +1359,7 @@ export function hyperBotArtifactTools(
                 ...(Array.isArray(edited.data.changes) && { changes: edited.data.changes }),
                 ...(typeof edited.data.more_changes === 'number' && { more_changes: edited.data.more_changes }),
                 ...(Array.isArray(edited.data.unfilled_blanks) && { unfilled_blanks: edited.data.unfilled_blanks }),
+                ...(Array.isArray(edited.data.sample_text_left) && { sample_text_left: edited.data.sample_text_left }),
               } }),
             result: sanitizePaths(edited.data, stagingDir),
             ...(verification && { verification }),

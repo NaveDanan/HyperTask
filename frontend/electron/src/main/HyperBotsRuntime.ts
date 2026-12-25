@@ -3270,10 +3270,10 @@ export class HyperBotsRuntime {
             if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');
             // Rate limits, server errors and one time-out are retried with backoff, exactly as for a chat turn.
             const rewriteModel = createHyperAgentModel(this.deps.engine, { retry: update => emitToolEvent({ kind: 'retry.scheduled', ...update }) });
-            const ask = async (reasoning: boolean) => {
+            const ask = async (reasoning: boolean, reasoningOff?: true) => {
               try {
                 return await rewriteModel.sample({ model: run.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], tools: [],
-                  toolChoice: 'none', maxOutputTokens: OFFICE_REWRITE_OUTPUT_TOKENS, reasoning, stream: false, timeoutMs: OFFICE_REWRITE_TIMEOUT_MS }, rewriteSignal);
+                  toolChoice: 'none', maxOutputTokens: OFFICE_REWRITE_OUTPUT_TOKENS, reasoning, ...(reasoningOff && { reasoningOff }), stream: false, timeoutMs: OFFICE_REWRITE_TIMEOUT_MS }, rewriteSignal);
               } catch (error) {
                 rewriteSignal.throwIfAborted();
                 throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
@@ -3281,10 +3281,11 @@ export class HyperBotsRuntime {
             };
             // Choosing ids and copying values needs no reasoning, which can use up the whole answer before the JSON starts.
             let sample = await ask(!options?.plan);
-            // An answer cut off at its length limit is asked once more, without reasoning, so its room goes to the answer.
-            if (sample.finish === 'length') sample = await ask(false);
+            // An answer cut off at its length limit is asked once more, without reasoning, so its room goes to the answer;
+            // a provider that reasons by default (OpenRouter) is told to turn it off for this try.
+            if (sample.finish === 'length') sample = await ask(false, true);
             // A cut-off or filtered answer cannot be corrected by asking again for different wording.
-            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`);
+            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`, { cutOff: true });
             if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
             // No text is a writing fault: the rewrite asks again with a correction.
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
