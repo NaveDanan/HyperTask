@@ -1501,14 +1501,36 @@
       "noPreviewHelpNamed": "פתח אותו באפליקציה שתומכת בקובצי {extension}.",
       "noPreviewHelp": "פתח אותו באפליקציה שתומכת בפורמט הזה.",
       "emptySheet": "הגיליון הזה ריק",
-      "linesTruncated": "מוצגות {shown} השורות הראשונות מתוך {total}. שמור את הקובץ כדי לקרוא אותו במלואו.",
+      "findInFile": "חיפוש בקובץ",
+      "findPrevious": "התוצאה הקודמת (Shift+Enter)",
+      "findNext": "התוצאה הבאה (Enter)",
+      "findClose": "סגירת החיפוש (Escape)",
+      "findNone": "אין תוצאות",
+      "findMany": "{count}+",
       "tableTruncated": "התצוגה המקדימה מוגבלת ל-{rows} שורות ול-{columns} עמודות. שמור את הקובץ כדי לראות אותו במלואו.",
+      "tableRows": {
+        "one": "שורה אחת",
+        "two": "שתי שורות",
+        "other": "{count} שורות"
+      },
+      "tableColumns": {
+        "one": "עמודה אחת",
+        "two": "שתי עמודות",
+        "other": "{count} עמודות"
+      },
       "imageError": "לא ניתן לטעון את התמונה.",
       "loadingImage": "טוען תמונה…",
       "zoomOut": "הקטנה",
       "zoomIn": "הגדלה",
       "fitImage": "התאם תמונה",
       "actualSize": "גודל אמיתי",
+      "copyImage": "העתק תמונה",
+      "copyImageError": "לא ניתן להעתיק את התמונה.",
+      "expandImage": "הגדל את {name}",
+      "closeImage": "סגור את תצוגת התמונה",
+      "zoomableImage": "{name}, תמונה שאפשר להגדיל",
+      "zoomableImageHelp": "לחץ כדי להגדיל או לחזור להתאמה. צבוט או גלול עם Ctrl כדי לשנות את הגודל, גלול או גרור כדי להזיז. Enter מחליף מצב הגדלה, פלוס ומינוס משנים את הגודל ו-0 מחזיר להתאמה.",
+      "zoomPercent": "הגדלה של {percent}%",
       "pdf": {
         "pageCount": {
           "one": "עמוד {current} מתוך {}",

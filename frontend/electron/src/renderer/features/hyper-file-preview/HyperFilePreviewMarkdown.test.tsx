@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
+import { hyperHeadingSlug } from '@/features/hyper-openbot/transcript/HyperMarkdownFragments';
+import HyperFilePreviewMarkdown from './HyperFilePreviewMarkdown';
+import { hyperMaskMarkdownFrontmatter } from './HyperMarkdownFrontmatter';
+
+const css = readFileSync('src/renderer/features/hyper-file-preview/HyperFilePreview.css', 'utf8');
+
+beforeAll(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; });
+afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); });
+
+async function mount(element: React.ReactElement) {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(element));
+  return { container, unmount: () => act(() => root.unmount()) };
+}
+
+const DOC = [
+  '---',
+  'title: Release notes',
+  'tags: [a, b]',
+  '---',
+  '# Overview',
+  '',
+  'Jump to [the details](#details) or [פרטים](#פרטים-נוספים).',
+  '',
+  '> Quoted line',
+  '',
+  '## Details',
+  '',
+  'Body.',
+  '',
+  '## פרטים נוספים',
+  '',
+  'גוף.',
+].join('\n');
+
+it('hides a leading YAML frontmatter block without moving lines', async () => {
+  expect(hyperMaskMarkdownFrontmatter('---\na: 1\n---\n# Hi')).toBe('   \n    \n   \n# Hi');
+  expect(hyperMaskMarkdownFrontmatter('Intro\n---\na: 1\n---\n')).toBe('Intro\n---\na: 1\n---\n');
+  const view = await mount(<HyperFilePreviewMarkdown text={DOC} label="notes.md" />);
+  expect(view.container.textContent).not.toContain('title: Release notes');
+  expect(view.container.querySelector('hr')).toBeNull();
+  expect(view.container.querySelector('h1')?.textContent).toBe('Overview');
+  view.unmount();
+});
+
+it('scrolls to a heading for a #anchor link inside the preview, leaving the location hash alone', async () => {
+  const scrolled: string[] = [];
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { scrolled.push(this.id); });
+  const hash = location.hash;
+  const view = await mount(<HyperFilePreviewMarkdown text={DOC} label="notes.md" />);
+  expect([...view.container.querySelectorAll('h1, h2')].map(heading => heading.id)).toEqual(['user-content-overview', 'user-content-details', 'user-content-פרטים-נוספים']);
+  const links = [...view.container.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
+  expect(links).toHaveLength(2);
+  await act(async () => { links[0]!.click(); });
+  await act(async () => { links[1]!.click(); });
+  expect(scrolled).toEqual(['user-content-details', 'user-content-פרטים-נוספים']);
+  expect(location.hash).toBe(hash);
+  view.unmount();
+});
+
+it('slugs headings as GitHub does, keeping Hebrew letters', () => {
+  expect(hyperHeadingSlug('  Hello, World! v2.0 ')).toBe('hello-world-v20');
+  expect(hyperHeadingSlug('מה חדש? גרסה 2')).toBe('מה-חדש-גרסה-2');
+});
+
+it('keeps #anchor links as plain text in chat', async () => {
+  const view = await mount(createElement(HyperMarkdown, { content: '# Details\n\nSee [the details](#details).' }));
+  expect(view.container.querySelector('a')).toBeNull();
+  expect(view.container.textContent).toContain('the details');
+  expect(view.container.querySelector('h1')?.id || '').toBe('');
+  view.unmount();
+});
+
+it('gives preview quotes a start-side bar and muted text, and makes preview text selectable', () => {
+  expect(css).toMatch(/\.hfp-markdown blockquote \{[^}]*border-inline-start: 2px solid[^}]*color: var\(--muted-foreground\);/);
+  expect(css).toMatch(/\.hfp-markdown \{[^}]*user-select: text;/);
+});
+
+it('shows the Excel sheet scrollbars with the sheet’s own light thumb, over the chat’s thin scrollbars', () => {
+  // [data-hyper-bot] * has one class-level selector; this rule has two.
+  expect(css).toMatch(/\[data-hyper-bot\] \.hfp-office-sheet \{ scrollbar-color: var\(--app-scrollbar-thumb\) transparent; \}/);
+  const sheet = readFileSync('src/renderer/features/hyper-file-preview/office/HyperOfficeSpreadsheet.tsx', 'utf8');
+  expect(sheet).toMatch(/className="hfp-office-sheet [^"]*\[--app-scrollbar-thumb:/);
+});

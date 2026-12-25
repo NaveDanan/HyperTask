@@ -2,12 +2,12 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronRight, Code2, Copy, Download, Eye, ExternalLink, FolderOpen, Table2, WrapText } from 'lucide-react';
 import { toast } from 'sonner';
-import type { HyperBotFileBytes, HyperBotFileTarget } from '@shared/HyperBotFiles';
+import { HYPER_BOT_PREVIEW_BYTES, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { HyperBotsApi } from '@shared/HyperBots';
 import type { IpcResult } from '@shared/api';
 import { useI18nStore, useTr } from '@/i18n';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
-import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
+import HyperFilePreviewMarkdown from './HyperFilePreviewMarkdown';
 import { HyperBotFileNameText } from '@/features/hyper-bots/HyperBotFileCard';
 import { Button } from '@/components/ui/button';
 import { HyperFilePreviewAction, HyperFilePreviewFailure, HyperFilePreviewLoading, HyperFilePreviewNotice } from './HyperFilePreviewChrome';
@@ -18,8 +18,8 @@ import type { HyperFilePreviewTab } from './HyperFilePreviewStore';
 const HyperFilePreviewSource = lazy(() => import('./HyperFilePreviewSource'));
 const HyperFilePreviewTable = lazy(() => import('./HyperFilePreviewTable'));
 
-/** Text shows its first 1 MB, as in the reference viewer; Save gets the whole file. */
-export const HYPER_FILE_PREVIEW_TEXT_BYTES = 1024 * 1024;
+/** Text shows whole: the source and table views are virtualised, and main sends at most 16 MB. */
+export const HYPER_FILE_PREVIEW_TEXT_BYTES = HYPER_BOT_PREVIEW_BYTES;
 
 export type HyperFilePreviewApi = Pick<HyperBotsApi, 'readFile' | 'saveFile' | 'launchFile' | 'revealFile'>;
 
@@ -101,9 +101,9 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch }: {
   const body = file === null ? <HyperFilePreviewLoading />
     : !file.ok ? <HyperFilePreviewFailure message={file.message} onRetry={() => setRetry(value => value + 1)} />
     : textKind ? (!content ? <HyperFilePreviewLoading /> : <Suspense fallback={<HyperFilePreviewLoading />}>
-      {delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} />
-        : kind === 'markdown' && rendered ? <div className="hfp-scroll" role="region" aria-label={label} tabIndex={0}><HyperMarkdown content={content.text} directional className="hfp-markdown" /></div>
-        : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} />}
+      {delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} positionKey={tab.id} />
+        : kind === 'markdown' && rendered ? <HyperFilePreviewMarkdown text={content.text} label={label} positionKey={tab.id} />
+        : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} positionKey={tab.id} />}
     </Suspense>)
     : Renderer ? <Suspense fallback={<HyperFilePreviewLoading />}><Renderer data={file.value.data} name={name} size={file.value.size} positionKey={tab.id} /></Suspense>
     : <div className="hfp-center hfp-fallback">

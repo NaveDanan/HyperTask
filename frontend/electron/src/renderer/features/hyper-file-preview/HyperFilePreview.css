@@ -82,37 +82,73 @@
 .hfp-fallback { gap: 6px; }
 .hfp-fallback > div { margin-block-start: 10px; }
 .hfp-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
-.hfp-markdown { max-width: 56rem; margin-inline: auto; padding: 20px 24px; }
+.hfp-markdown { max-width: 56rem; margin-inline: auto; padding: 20px 24px; user-select: text; }
+/* A quote has a bar on its start side (the right in Hebrew) and muted text, as in the chat. */
+.hfp-markdown blockquote { margin-inline: 0; padding-inline: 0.8rem 0; border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
+  color: var(--muted-foreground); }
+
+/* The Excel sheet is white in every theme. Its scroller sets --app-scrollbar-thumb (HyperOfficeSpreadsheet.tsx); this outranks the
+   chat's thin scrollbars ([data-hyper-bot] *), whose dark-theme thumb would not show on white. */
+.hfp-panel .hfp-office-sheet, [data-hyper-bot] .hfp-office-sheet { scrollbar-color: var(--app-scrollbar-thumb) transparent; }
 
 /* Source: line numbers in a gutter, the text on, or off, word wrap. */
 .hfp-source { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-background, var(--background)); color: var(--code-foreground, var(--foreground));
   font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.25rem; }
 .hfp-source:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.hfp-source__lines { display: block; min-width: max-content; padding-block: 8px; }
-.hfp-source.is-wrapped .hfp-source__lines { min-width: 0; }
-.hfp-line { display: flex; }
+/* Rows are virtualised: each sits at its offset, and the row box is as wide as the longest line. Text selects; line numbers do not. */
+.hfp-source-view { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+.hfp-source__lines { position: relative; width: max(100%, calc(var(--hfp-gutter, 4ch) + 24px + var(--hfp-longest, 0ch) + 16px)); user-select: text; }
+.hfp-source.is-wrapped .hfp-source__lines { width: 100%; }
+.hfp-line { position: absolute; inset-block-start: 0; inset-inline-start: 0; display: flex; width: 100%; min-height: 1.25rem; }
 .hfp-line__number { position: sticky; inset-inline-start: 0; flex-shrink: 0; width: calc(var(--hfp-gutter, 4ch) + 24px); padding-inline: 12px 12px; box-sizing: border-box;
   text-align: end; color: color-mix(in srgb, var(--muted-foreground) 70%, transparent); background: var(--code-background, var(--background)); user-select: none; }
 .hfp-line__text { flex: 1 1 auto; min-width: 0; padding-inline-end: 16px; white-space: pre; unicode-bidi: plaintext; text-align: start; }
 .hfp-source.is-wrapped .hfp-line__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 [data-theme='dark'] .hfp-line__text span { color: var(--shiki-dark) !important; }
 
-/* Table: a sticky header row and a sticky row number column. */
+/* Find (Ctrl+F): a field above the text; matches are painted with the CSS Custom Highlight API. */
+.hfp-find { display: flex; align-items: center; gap: 4px; flex-shrink: 0; min-height: 36px; padding-block: 4px; padding-inline: 12px 8px; font-size: 0.75rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-find__input { flex: 1 1 0; min-width: 0; height: 26px; padding-inline: 8px; border: 1px solid var(--input); border-radius: 6px; background: transparent;
+  color: var(--foreground); font: inherit; outline: none; }
+.hfp-find__input:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 50%, transparent); }
+.hfp-find__count { flex-shrink: 0; min-width: 3rem; text-align: center; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+::highlight(hyper-preview-find) { background-color: color-mix(in srgb, var(--warning, #eab308) 35%, transparent); }
+::highlight(hyper-preview-find-current) { background-color: color-mix(in srgb, var(--warning, #eab308) 80%, transparent); color: var(--foreground); }
+
+/* Table: a count line, a sticky header row and a sticky row number column. Cells wrap and rows grow to fit them;
+   cell text can be selected (the app body is unselectable), row numbers cannot. */
+.hfp-table__count { display: flex; flex-wrap: wrap; align-items: center; min-height: 32px; flex-shrink: 0; padding: 6px 12px; font-size: 0.75rem;
+  color: var(--muted-foreground); font-variant-numeric: tabular-nums; border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .hfp-table { flex: 1 1 0; min-height: 0; overflow: auto; font-size: 0.75rem; }
 .hfp-table:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .hfp-table__content { width: max-content; min-width: 100%; }
-.hfp-table__row { display: grid; height: 28px; border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-table__row { display: grid; min-height: 28px; border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .hfp-table__head { position: sticky; inset-block-start: 0; z-index: 2; background: var(--muted); font-weight: 600; }
 .hfp-table__body { position: relative; }
 .hfp-table__body > .hfp-table__row { position: absolute; inset-block-start: 0; inset-inline: 0; }
-.hfp-table__cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 8px; border-inline-end: 1px solid color-mix(in srgb, var(--border) 50%, transparent); text-align: start; }
+.hfp-table__cell { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 5px 8px; border-inline-end: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  text-align: start; user-select: text; cursor: text; }
 .hfp-table__index { position: sticky; inset-inline-start: 0; z-index: 1; padding: 5px 8px; text-align: end; color: var(--muted-foreground); background: var(--muted);
-  border-inline-end: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  border-inline-end: 1px solid var(--border); font-variant-numeric: tabular-nums; user-select: none; }
 
 /* Image: scrolls when zoomed past the pane, centred when smaller. */
 .hfp-image { flex: 1 1 0; min-height: 0; overflow: auto; }
 .hfp-image__stage { display: flex; min-width: 100%; min-height: 100%; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
 .hfp-image__img { display: block; max-width: none; flex-shrink: 0; }
+/* A click enlarges the image; once it overflows the pane a drag pans it instead of selecting. */
+.hfp-image { user-select: none; }
+.hfp-image__open { display: block; flex-shrink: 0; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.hfp-image__open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.hfp-image.is-pannable, .hfp-image.is-pannable .hfp-image__open { cursor: grab; }
+.hfp-image.is-dragging, .hfp-image.is-dragging .hfp-image__open { cursor: grabbing; }
+
+/* The enlarged image dialog fills the window; the image is fitted to the area under the header. */
+.hfp-image-dialog { display: flex; flex-direction: column; gap: 8px; width: calc(100vw - 2rem); max-width: calc(100vw - 2rem); height: calc(100vh - 2rem); padding: 8px; }
+.hfp-image-dialog__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding-inline-start: 8px; }
+.hfp-image-dialog__area { position: relative; display: flex; flex: 1 1 0; min-height: 0; align-items: center; justify-content: center; }
+.hfp-image-dialog__viewport { max-width: 100%; max-height: 100%; overflow: auto; overscroll-behavior: contain; user-select: none; border-radius: 6px; outline: none; }
+.hfp-image-dialog__viewport:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 @media (prefers-reduced-motion: reduce) {
   .hfp-panel, .hfp-panel.is-sheet, .hfp-panel.is-sheet.is-closed { transition: none !important; }
