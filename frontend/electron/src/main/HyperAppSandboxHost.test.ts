@@ -181,9 +181,11 @@ it('ends a closed page\'s process only when it is still running, shows no frame 
   vi.useFakeTimers();
   try {
     const killed: number[] = [];
-    const live = { frames: new Set<number>([100]), renderers: new Set<number>([100, 200, 300]) };
-    const processes: HyperPreviewProcesses = { graceMs: 1000, framePid: (processId, routingId) => processId * 100 + routingId,
-      framePids: () => live.frames, rendererPids: () => live.renderers, kill: pid => { killed.push(pid); } };
+    // Renderers by OS id and start time; a frame's process is 100 * its process id + its routing id.
+    const live = { frames: new Set<number>([100]) as Set<number> | undefined, renderers: new Map([[100, 1], [200, 1], [201, 1], [202, 1], [203, 1], [204, 1], [300, 1]]) };
+    const processes: HyperPreviewProcesses = { graceMs: 1000,
+      frameProcess: (processId, routingId) => { const pid = processId * 100 + routingId, created = live.renderers.get(pid); return created === undefined ? undefined : { pid, created }; },
+      framePids: () => live.frames && new Set(live.frames), renderers: () => live.renderers, kill: pid => { killed.push(pid); } };
     const sender = Object.assign(new EventEmitter(), { id: 30, getURL: () => 'file:///test/index.html', getOSProcessId: () => 100, isDestroyed: () => false });
     const other = Object.assign(new EventEmitter(), { id: 31, getURL: () => 'file:///test/index.html', getOSProcessId: () => 101, isDestroyed: () => false });
     const event = { sender }, otherEvent = { sender: other };
@@ -208,11 +210,27 @@ it('ends a closed page\'s process only when it is still running, shows no frame 
     const exited = await shown('<p>a</p>', 1);
     const framed = await shown('<p>b</p>', 0);
     live.renderers.delete(201);
-    live.frames.add(200);
+    live.frames!.add(200);
     await close(event, { url: exited });
     await close(event, { url: framed });
     vi.advanceTimersByTime(1000);
     expect(killed).toEqual([200]);
+    live.frames!.delete(200);
+    // An id the OS gave to a newer process after the page's ended, or a frame list that could not be read in full: left alone.
+    const reused = await shown('<p>c</p>', 2), unsure = await shown('<p>d</p>', 3);
+    live.renderers.set(202, 2);
+    await close(event, { url: reused });
+    vi.advanceTimersByTime(1000);
+    live.frames = undefined;
+    await close(event, { url: unsure });
+    vi.advanceTimersByTime(1000);
+    expect(killed).toEqual([200]);
+    live.frames = new Set([100]);
+    // A reload of the app window drops its pages without closing them; a stuck one is still ended.
+    await shown('<script>for(;;){}</script>', 4);
+    sender.emit('did-navigate');
+    vi.advanceTimersByTime(1000);
+    expect(killed).toEqual([200, 204]);
     // Only frames of preview pages are recorded, never the app's own frame or another host.
     sender.emit('did-frame-navigate', {}, 'file:///test/index.html', 200, 'OK', true, 1, 0);
     sender.emit('did-frame-navigate', {}, 'hyper-app://sandbox/x', 200, 'OK', false, 3, 0);
@@ -220,14 +238,17 @@ it('ends a closed page\'s process only when it is still running, shows no frame 
   } finally { vi.useRealTimers(); }
 });
 
-it('never ends the app window\'s process, main, or a process that is not one of the app\'s renderers', () => {
+it('never ends the app window\'s process, main, a process that is not one of the app\'s renderers, a newer process with the same id, or anything when frames are unsure', () => {
   const kill = vi.fn();
-  const processes = { framePids: () => new Set<number>(), rendererPids: () => new Set([7, 8, process.pid]), kill };
-  expect(hyperEndStrayPreviewProcess(7, 7, processes)).toBe(false);
-  expect(hyperEndStrayPreviewProcess(process.pid, 7, processes)).toBe(false);
-  expect(hyperEndStrayPreviewProcess(9, 7, processes)).toBe(false);
-  expect(hyperEndStrayPreviewProcess(0, 7, processes)).toBe(false);
+  const processes = { framePids: () => new Set<number>(), renderers: () => new Map([[7, 1], [8, 1], [process.pid, 1]]), kill };
+  const at = (pid: number, created = 1) => ({ pid, created });
+  expect(hyperEndStrayPreviewProcess(at(7), 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(at(process.pid), 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(at(9), 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(at(0), 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(at(8, 2), 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(at(8), 7, { ...processes, framePids: () => undefined })).toBe(false);
   expect(kill).not.toHaveBeenCalled();
-  expect(hyperEndStrayPreviewProcess(8, 7, processes)).toBe(true);
+  expect(hyperEndStrayPreviewProcess(at(8), 7, processes)).toBe(true);
   expect(kill).toHaveBeenCalledWith(8);
 });

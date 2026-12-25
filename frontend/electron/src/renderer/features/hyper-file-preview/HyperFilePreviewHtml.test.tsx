@@ -40,11 +40,12 @@ function bridge(open: (input: { html: string }) => Promise<unknown>) {
 }
 
 let state: HyperFilePreviewPanelState = HYPER_FILE_PREVIEW_EMPTY;
+let drive: (change: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState) => void = () => {};
 async function mount(names: string[], api: HyperFilePreviewApi, prepare: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState = panel => panel) {
   const initial = prepare(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, { botId: 'scout', name }), HYPER_FILE_PREVIEW_EMPTY));
   function Harness() {
     const [panel, setPanel] = useState(initial);
-    state = panel;
+    state = panel; drive = setPanel;
     return <HyperFilePreviewPanel panel={panel} mode="inline" direction="ltr" api={api} originOf={() => 'Bot files'} measureRow={() => 2000} update={change => setPanel(change)} />;
   }
   const container = document.createElement('div');
@@ -142,6 +143,28 @@ it('shows a tab restored from storage as source, and runs its page only when the
   expect(state.tabs[0]).toMatchObject({ rendered: true, restored: false });
   expect(open).toHaveBeenCalledOnce();
   expect(root.querySelector('iframe')?.getAttribute('src')).toBe(hyperHtmlPreviewUrl('r1'));
+});
+
+it('runs a restored tab the owner opens again from the file as it is now, never the bytes read at startup', async () => {
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('n1') } }));
+  const files = { 'r.html': '<p>OLD-PAGE</p>' };
+  const api = fakeApi(files);
+  const root = await mount(['r.html'], api, panel => ({ ...panel, tabs: panel.tabs.map(tab => ({ ...tab, restored: true })) }));
+  expect(root.querySelector('.hfp-source')?.textContent).toContain('OLD-PAGE');
+  files['r.html'] = '<p>NEW-PAGE</p>';
+  let finish = () => {};
+  const read = vi.mocked(api.readFile);
+  const plain = read.getMockImplementation()!;
+  read.mockImplementationOnce(target => new Promise(resolve => { finish = () => resolve(plain(target)); }));
+  await act(async () => drive(panel => A.open(panel, { botId: 'scout', name: 'r.html' })));
+  await settle();
+  expect(open).not.toHaveBeenCalled();
+  expect(root.querySelector('iframe')).toBeNull();
+  await act(async () => finish());
+  await settle();
+  expect(open).toHaveBeenCalledOnce();
+  expect(open.mock.calls[0]![0].html).toContain('NEW-PAGE');
+  expect(open.mock.calls[0]![0].html).not.toContain('OLD-PAGE');
 });
 
 it('restores saved tabs as restored, never saves that, and drops it when the owner opens or shows the file', async () => {

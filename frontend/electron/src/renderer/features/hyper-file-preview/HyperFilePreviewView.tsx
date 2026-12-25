@@ -120,6 +120,9 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   const [retry, setRetry] = useState(0);
   const [file, setFile] = useState<HyperFilePreviewRead | null>(null);
   const [reading, setReading] = useState(false);
+  // The tab and revision the last read finished for: a page runs only from the bytes asked for, never the ones shown before.
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const revisionKey = `${tab.id}:${tab.revision}`;
   const [busy, setBusy] = useState<'save' | 'launch' | 'reveal' | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -131,13 +134,14 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
     void readPreview(api, tab.target).then(
       next => {
         if (cancelled) return;
+        setReadFor(revisionKey);
         setFile(current => {
           if (!current?.ok || !next.ok || !sameBytes(current.value.data, next.value.data)) return next;
           // Unchanged bytes keep the view as it is; the actions still take the latest target.
           return current.changed === next.changed && sameTarget(current.target, next.target) ? current : { ...next, value: current.value };
         });
       },
-      () => { if (!cancelled) setFile({ ok: false, messageKey: 'hyperBots.preview.loadError' }); },
+      () => { if (!cancelled) { setReadFor(revisionKey); setFile({ ok: false, messageKey: 'hyperBots.preview.loadError' }); } },
     ).finally(() => { if (!cancelled) setReading(false); });
     return () => { cancelled = true; };
     // A new revision (the same file opened again), a change by the bot, Refresh or Try again reads the file afresh.
@@ -182,7 +186,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   const body = file === null ? <HyperFilePreviewLoading />
     : !file.ok ? <HyperFilePreviewFailure message={tr(file.messageKey)} onRetry={() => setRetry(value => value + 1)} />
     : textKind ? (!content ? <HyperFilePreviewLoading /> : <Suspense fallback={<HyperFilePreviewLoading />}>
-      {renderedMode === 'html' && rendered ? <HyperFilePreviewHtml data={file.value.data} name={name} />
+      {renderedMode === 'html' && rendered ? (readFor === revisionKey ? <HyperFilePreviewHtml data={file.value.data} name={name} /> : <HyperFilePreviewLoading />)
         : delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} positionKey={tab.id} />
         : kind === 'markdown' && rendered ? <HyperFilePreviewMarkdown text={content.text} label={label} positionKey={tab.id} />
         : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} positionKey={tab.id} />}

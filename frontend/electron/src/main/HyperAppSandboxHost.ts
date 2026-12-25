@@ -28,8 +28,13 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry,
   const pages = new Map<string, { html: string; owner: number; nonce: string }>();
   const previews = new Map<string, { html: string; owner: number }>();
   // The OS process each preview page was shown in, kept after the page is closed until that process is checked.
-  const shownIn = new Map<string, { owner: number; pid: number }>();
+  const shownIn = new Map<string, { owner: number } & HyperPreviewProcess>();
   const guarded = new WeakSet<object>();
+  // A closed page's process normally exits once its frame is gone; one still running a moment later is not answering
+  // (a loop, say), and main ends it so it cannot hold anything up.
+  const endLater = (sender: WebContents, shown: HyperPreviewProcess) => setTimeout(() => {
+    hyperEndStrayPreviewProcess(shown, sender.isDestroyed?.() ? 0 : sender.getOSProcessId(), processes);
+  }, processes.graceMs);
   // A frame may only load a page this host is serving to its own window; links, redirects and refreshes to anywhere else stop.
   const served = (raw: string, owner: number) => {
     let url: URL;
@@ -46,7 +51,8 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry,
     const clean = () => {
       for (const [id, page] of pages) if (page.owner === owner) pages.delete(id);
       for (const [id, page] of previews) if (page.owner === owner) previews.delete(id);
-      for (const [id, page] of shownIn) if (page.owner === owner) shownIn.delete(id);
+      // A reload or a closed window drops its pages without closing them one by one, so each is checked the same way.
+      for (const [id, page] of shownIn) if (page.owner === owner) { shownIn.delete(id); endLater(sender, page); }
     };
     sender.once('destroyed', clean); sender.on('did-navigate', clean);
     sender.on('will-frame-navigate', navigation => {
@@ -56,8 +62,8 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry,
     sender.on('did-frame-navigate', (_event, url, _code, _status, isMainFrame, frameProcessId, frameRoutingId) => {
       const key = isMainFrame ? null : hyperHtmlPreviewKey(url);
       if (!key || previews.get(key)?.owner !== owner) return;
-      const pid = processes.framePid(frameProcessId, frameRoutingId);
-      if (pid !== undefined) shownIn.set(key, { owner, pid });
+      const shown = processes.frameProcess(frameProcessId, frameRoutingId);
+      if (shown) shownIn.set(key, { owner, ...shown });
     });
   };
   protocol.handle('hyper-app', request => {
@@ -103,8 +109,7 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry,
     return { url: hyperHtmlPreviewUrl(key) };
   }));
   const closeSchema = z.strictObject({ url: z.string().max(200) });
-  // The panel closed or replaced a page. Its process normally exits once the frame is gone; one still running a
-  // moment later is not answering (a loop, say), and main ends it so it cannot hold anything up.
+  // The panel closed or replaced a page.
   ipcMain.handle(HyperAppsChannel.closeHtmlPreview, (event, raw) => toIpcResult(async () => {
     if (!trusted.isTrustedSender(event)) throw new Error('Untrusted window.');
     const key = hyperHtmlPreviewKey(closeSchema.parse(raw).url);
@@ -114,30 +119,36 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry,
     const shown = shownIn.get(key);
     if (!shown) return false;
     shownIn.delete(key);
-    const sender = event.sender;
-    setTimeout(() => {
-      if (sender.isDestroyed?.()) return;
-      hyperEndStrayPreviewProcess(shown.pid, sender.getOSProcessId(), processes);
-    }, processes.graceMs);
+    endLater(event.sender, shown);
     return true;
   }));
 }
 
+/** A process as main saw it: its OS id and when it started, so an id the OS has since given to a newer process is not taken for it. */
+export interface HyperPreviewProcess { readonly pid: number; readonly created: number }
+
 /** What main needs to find and end a preview page's process; replaced in tests. */
 export interface HyperPreviewProcesses {
   readonly graceMs: number;
-  /** The OS process id of a frame, from the ids its navigation event carries. */
-  framePid(frameProcessId: number, frameRoutingId: number): number | undefined;
-  /** OS process ids that still show a frame in any window. */
-  framePids(): Set<number>;
-  /** OS process ids of this app's renderer processes. */
-  rendererPids(): Set<number>;
+  /** The process a frame runs in, from the ids its navigation event carries. */
+  frameProcess(frameProcessId: number, frameRoutingId: number): HyperPreviewProcess | undefined;
+  /** OS process ids that still show a frame in any window; undefined when a window could not be read in full. */
+  framePids(): Set<number> | undefined;
+  /** This app's renderer processes: OS id to start time. */
+  renderers(): Map<number, number>;
   kill(pid: number): void;
 }
 
+const hyperRenderers = () => new Map(app.getAppMetrics().filter(metric => metric.type === 'Tab').map(metric => [metric.pid, metric.creationTime] as const));
 const HYPER_PREVIEW_PROCESSES: HyperPreviewProcesses = {
   graceMs: 2500,
-  framePid: (processId, routingId) => { try { return webFrameMain.fromId(processId, routingId)?.osProcessId; } catch { return undefined; } },
+  frameProcess(processId, routingId) {
+    try {
+      const pid = webFrameMain.fromId(processId, routingId)?.osProcessId;
+      const created = pid ? hyperRenderers().get(pid) : undefined;
+      return pid && created !== undefined ? { pid, created } : undefined;
+    } catch { return undefined; }
+  },
   framePids() {
     const pids = new Set<number>();
     for (const contents of webContents.getAllWebContents()) {
@@ -145,20 +156,24 @@ const HYPER_PREVIEW_PROCESSES: HyperPreviewProcesses = {
         if (contents.isDestroyed()) continue;
         pids.add(contents.getOSProcessId());
         for (const frame of contents.mainFrame.framesInSubtree) pids.add(frame.osProcessId);
-      } catch { /* a window closing meanwhile shows nothing */ }
+      } catch { return undefined; } // A window or frame that cannot be read leaves the list unsure, so nothing is ended.
     }
     return pids;
   },
-  rendererPids: () => new Set(app.getAppMetrics().filter(metric => metric.type === 'Tab').map(metric => metric.pid)),
+  renderers: hyperRenderers,
   kill: pid => { process.kill(pid); },
 };
 
 /**
- * Ends the process a closed preview page ran in, when it is still running and shows no frame anywhere. Never the app
- * window's own process, never main, never a process that is not one of this app's renderers. True when it was ended.
+ * Ends the process a closed preview page ran in, when it is the same process (same start time), still running and
+ * shows no frame anywhere. Never the app window's own process, never main, never a process that is not one of this
+ * app's renderers, and nothing when the frames could not all be read. True when it was ended.
  */
-export function hyperEndStrayPreviewProcess(pid: number, appPid: number, processes: Pick<HyperPreviewProcesses, 'framePids' | 'rendererPids' | 'kill'>) {
+export function hyperEndStrayPreviewProcess(shown: HyperPreviewProcess, appPid: number, processes: Pick<HyperPreviewProcesses, 'framePids' | 'renderers' | 'kill'>) {
+  const { pid } = shown;
   if (!(pid > 0) || pid === appPid || pid === process.pid) return false;
-  if (!processes.rendererPids().has(pid) || processes.framePids().has(pid)) return false;
+  if (processes.renderers().get(pid) !== shown.created) return false;
+  const framed = processes.framePids();
+  if (!framed || framed.has(pid)) return false;
   try { processes.kill(pid); return true; } catch { return false; }
 }
