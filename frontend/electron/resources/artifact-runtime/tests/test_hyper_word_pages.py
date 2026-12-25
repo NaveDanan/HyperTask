@@ -353,3 +353,42 @@ def test_measuring_keeps_to_the_time_too(tmp_path, monkeypatch):
     monkeypatch.setattr(pages, "time", Time)
     report = hyper_word_pages(docx, original, timeout=90)
     assert not report["checked"] and report["reason"] == "timeout"
+
+
+def test_a_long_link_shortened_to_one_word_is_not_lost_colour(tmp_path):
+    width, height = letter
+    for name, link in (
+        ("source", "https://www.example.org/garden-design/offices/new-building/plans"),
+        ("result", "Link"),
+    ):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=letter)
+        canvas.setFont("Helvetica", 11)
+        for index, line in enumerate(ENGLISH * 3):
+            canvas.drawString(60, height - 100 - index * 16, line)
+        canvas.setFillColor(Color(0.1, 0.2, 0.9))
+        # Four long links, or one short word: under 2% of the colour is left, but some is.
+        for index in range(4 if name == "source" else 1):
+            canvas.drawString(60, height - 400 - index * 16, link)
+        canvas.save()
+    assert {
+        finding["level"] for finding in _compare(tmp_path / "source.pdf", tmp_path / "result.pdf")
+    } <= {"unsure"}
+
+
+def test_a_design_only_on_a_page_the_shorter_text_no_longer_reaches_is_only_unsure(tmp_path):
+    width, height = letter
+    canvas = Canvas(str(tmp_path / "source.pdf"), pagesize=letter)
+    canvas.setFont("Helvetica", 11)
+    for index, line in enumerate(ENGLISH * 3):
+        canvas.drawString(60, height - 100 - index * 16, line)
+    canvas.showPage()
+    canvas.setFillColor(Color(0.55, 0.15, 0.45))
+    canvas.rect(0, height - 40, width, 40, stroke=0, fill=1)
+    canvas.setStrokeColor(GREEN)
+    canvas.rect(24, 24, width - 48, height - 88, stroke=1, fill=0)
+    canvas.setFillColor(black)
+    canvas.drawString(60, height - 100, "Kind regards,")
+    canvas.save()
+    result = _plain(tmp_path / "result.pdf", [[*ENGLISH * 3, "Kind regards,"]])
+    findings = _compare(tmp_path / "source.pdf", result)
+    assert findings and {finding["level"] for finding in findings} == {"unsure"}

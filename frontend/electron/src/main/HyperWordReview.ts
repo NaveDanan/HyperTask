@@ -123,7 +123,10 @@ export function hyperWordReviewWith(receipt: HyperWordReviewReceipt | undefined,
     counts: { fault: 0, unsure: 0, note: 0 }, findings: [], more: 0,
   };
   const found = added.findings.filter(finding => finding.level === 'fault');
-  const all = [...found, ...base.findings];
+  // Page faults first: they are few, and a later edit of this file carries them on (HyperWordPages), so the limit
+  // below must not drop them.
+  const page = (finding: HyperWordReviewFinding) => finding.level === 'fault' && finding.code.startsWith('page_');
+  const all = [...found, ...base.findings].sort((a, b) => Number(page(b)) - Number(page(a)));
   const kept = all.slice(0, HYPER_WORD_REVIEW_MAX_FINDINGS);
   const checks = found.length ? { ...base.checks, file: 'needs_review' as const } : base.checks;
   const next = {

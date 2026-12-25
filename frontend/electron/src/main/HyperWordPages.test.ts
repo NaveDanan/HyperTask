@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import type { HyperBotsApprovalRecord } from './HyperBotsStore';
 import { hyperBotFileCheckText, hyperBotFileChecks } from './HyperBotFileChecks';
-import { HYPER_WORD_PAGES_TIMEOUT_S, hyperWordPages } from './HyperWordPages';
-import type { HyperWordReviewReceipt } from './HyperWordReview';
+import { HYPER_WORD_PAGES_TIMEOUT_S, hyperWordPageLosses, hyperWordPages } from './HyperWordPages';
+import { hyperWordReviewWith, type HyperWordReviewReceipt } from './HyperWordReview';
 
 const clean: HyperWordReviewReceipt = {
   version: 1, status: 'checked', sha256: 'abc',
@@ -85,6 +85,16 @@ describe('hyperWordPages', () => {
     const { bridge } = bridgeAnswering(() => { controller.abort(); return { ok: false, code: 'aborted', error: 'cancelled', aborted: true }; });
     const receipt = await look(bridge, clean, controller.signal);
     expect(receipt.pages).toEqual({ looked: false, reason: 'The run was stopped before the pages were looked at.' });
+  });
+
+  it('keeps a page loss through the file checks that follow, however many lines they find untranslated', async () => {
+    const { bridge } = bridgeAnswering(() => ({ ok: true, data: lostDesign }));
+    const draft = await look(bridge);
+    const untranslated = Array.from({ length: 12 }, (_, index) => ({ level: 'fault' as const, code: 'untranslated', block: `b${index}`, part: 'word/document.xml', text: 'Dear reader', message: 'Not translated.' }));
+    const checked = hyperWordReviewWith(draft, 'abc', { findings: untranslated, translation: { language: 'he', notDone: untranslated.map(row => row.block), notDoneCount: 12 } });
+    expect(checked.findings).toHaveLength(10);
+    expect(hyperWordPageLosses(checked).map(finding => finding.code)).toEqual(['page_border_lost']);
+    expect(checked.findings.slice(0, 2).map(finding => finding.code)).toEqual(['page_border_lost', 'page_blank']);
   });
 
   it('puts the page faults in HyperTask\'s own reply text', async () => {

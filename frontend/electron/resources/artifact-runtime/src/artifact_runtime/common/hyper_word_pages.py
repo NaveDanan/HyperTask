@@ -47,8 +47,11 @@ OUTER_SHARE = 0.15
 NO_LINE = 0.3
 # Lines are unbroken ink this many points long, counted in blocks of that length: letters and lines of text never are.
 RUN = 16
-# A picture, colour or fill area is gone when less than this share of the original's is left; less than half is unsure.
+# Less than this share of the original's picture, colour or fill area left is "unsure"; so is less than half of it.
 GONE = 0.02
+# Less than this (a share of one page, all pages together) is none at all: only that is a fault. Shorter coloured text
+# (a long link shortened to one word) keeps some colour.
+ABSENT = {"pictures": 1e-6, "colour": 1e-5, "fills": 5e-5}
 # The outermost strip of the page, in points, and the ink in it that counts as content reaching the edge.
 EDGE = 3
 EDGE_PIXELS = 4
@@ -265,15 +268,20 @@ def hyper_word_compare_pages(
     def total(pages: list[HyperWordPage], name: str) -> float:
         return sum(getattr(page, name) for page in pages)
 
+    # The original's pages the result has too: a design only on pages a shorter text no longer reaches may have gone
+    # with them.
+    early = source[: len(result)]
+
     def loss(name: str, minimum: float, lost: str, fewer: str | None) -> None:
-        # Summed over pages, so a design repeated on every page weighs more than once. Only what is essentially gone
-        # is a fault: a shorter text on fewer pages keeps less of a band repeated on each page, but keeps it.
+        # Summed over pages, so a design repeated on every page weighs more than once. Only what is gone altogether,
+        # and was on a page the result still has, is a fault.
         had, kept = total(source, name), total(result, name)
         if had < minimum:
             return
-        if kept < had * GONE:
+        if kept < had * GONE or kept < ABSENT[name]:
+            sure = kept < ABSENT[name] and total(early, name) >= minimum and not truncated
             found.append(
-                _finding("unsure" if truncated else "fault", f"page_{name}_lost", lost, value=name)
+                _finding("fault" if sure else "unsure", f"page_{name}_lost", lost, value=name)
             )
         elif fewer and kept < had * 0.5:
             found.append(_finding("unsure", f"page_{name}_fewer", fewer, value=name))
@@ -299,7 +307,11 @@ def hyper_word_compare_pages(
     )
     if any(page.border for page in source) and not any(page.border for page in result):
         # A table or frame that grew shorter is not a lost border: some long lines along the sides are left.
-        gone = max(page.reach for page in result) < NO_LINE and not truncated
+        gone = (
+            max(page.reach for page in result) < NO_LINE
+            and any(page.border for page in early)
+            and not truncated
+        )
         found.append(
             _finding(
                 "fault" if gone else "unsure",
