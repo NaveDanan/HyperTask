@@ -148,9 +148,13 @@ export function hyperMarkdownTranslations(tr: (key: string) => string): Streamdo
  * drawing, so a new lookup redraws what it changes without reading the Markdown again.
  */
 export interface HyperMarkdownFileLinks { match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
-/** The text of drawn Markdown children. */
-export const hyperMarkdownText = (children: ReactNode): string => typeof children === 'string' || typeof children === 'number' ? String(children)
-  : Array.isArray(children) ? children.map(hyperMarkdownText).join('') : '';
+/** The text of drawn Markdown children that are text only, or null when they hold formatting or other elements. */
+export const hyperMarkdownPlainText = (children: ReactNode): string | null => {
+  if (typeof children === 'string' || typeof children === 'number') return String(children);
+  if (!Array.isArray(children)) return null;
+  const parts = children.map(hyperMarkdownPlainText);
+  return parts.every(part => part !== null) ? parts.join('') : null;
+};
 /** Marks code in a link's label, which stays code (no link in a link). */
 const LINK_LABEL = 'dataHyperLinkLabel';
 const labelCode = (node: MarkdownNode) => {
@@ -182,7 +186,8 @@ function drawnLabel(link: ReactNode): ReactNode {
   if (!isValidElement<{ title?: unknown; children?: ReactNode }>(link)) return undefined;
   const label = Children.toArray(link.props.children);
   const last = label.at(-1);
-  if (typeof link.props.title === 'string' && link.props.title.startsWith('Blocked URL: ') && typeof last === 'string' && last.endsWith(' [blocked]')) {
+  // Harden's blocked form is a plain span; a link that stayed a link (its own title whatever it says) keeps its label.
+  if (link.type === 'span' && typeof link.props.title === 'string' && link.props.title.startsWith('Blocked URL: ') && typeof last === 'string' && last.endsWith(' [blocked]')) {
     const kept = last.slice(0, -' [blocked]'.length);
     label.splice(-1, 1, ...kept ? [kept] : []);
   }
@@ -196,7 +201,8 @@ function HyperMarkdownFileLink({ 'data-href': href, children }: Record<string, u
 /** Streamdown's own inline code look, kept for code that names no file. */
 function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper-link-label': inLink, ...props }: ComponentProps<'code'> & { node?: unknown; 'data-hyper-link-label'?: unknown }) {
   const files = useContext(HyperMarkdownFiles);
-  const file = files && inLink == null ? files.match(hyperMarkdownText(children), 'code') : null;
+  const text = files && inLink == null ? hyperMarkdownPlainText(children) : null;
+  const file = text != null ? files!.match(text, 'code') : null;
   return file != null ? files!.render(file)
     : <code className={cn('rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className)} data-streamdown="inline-code" {...props}>{children}</code>;
 }

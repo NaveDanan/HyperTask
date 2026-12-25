@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_FILE_CHECKS_MAX, HYPER_BOTS_MAX_TRACE_ENTRIES, HYPER_BOTS_RUN_END_CAUSES, HYPER_BOTS_STEP_LIMIT,hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_FILE_CHECKS_MAX, HYPER_BOTS_RUN_END_CAUSES, HYPER_BOTS_STEP_LIMIT,hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -55,7 +55,7 @@ export const HYPER_BOTS_ROOM_MESSAGES = 2000;
 export const HYPER_BOTS_TOMBSTONES = 100_000;
 /** How many deleted room IDs are remembered so a new room never takes one. */
 export const HYPER_BOTS_RETIRED_ROOMS = 1000;
-export { HYPER_BOTS_MAX_TRACE_ENTRIES } from '@shared/HyperBots';
+export const HYPER_BOTS_MAX_TRACE_ENTRIES = 120;
 const HYPER_BOTS_MAX_TRACE_TEXT = 2000;
 const HYPER_BOTS_MAX_TRACE_ERROR = 500;
 const HYPER_BOTS_MAX_TRACE_TARGET = 160;
