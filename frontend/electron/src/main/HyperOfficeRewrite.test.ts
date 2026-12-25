@@ -983,6 +983,11 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(shorter.result.error).toBeUndefined();
   expect(shorter.result.layout_corrections).toBe(0);
   expect(shorter.line('t5')).toBe(message.t5);
+  // The closing and sender lines below a shorter paragraph move up: that is not a fault either.
+  const moved={type:'unchanged_text_position',page:1,source_only:12,generated_only:12,nearby_blocks:['t7']};
+  const closing=await run(request,{targets:['t4'],literals:[]},false,source,{layout:[fit('t5',3,1),moved]});
+  expect(closing.result.error).toBeUndefined();
+  expect(closing.result.layout_corrections).toBe(0);
   const longer=await run(request,{targets:['t4'],literals:[]},false,source,{layout:[fit('t5',1,3)]});
   expect(longer.result.error).toBeUndefined();
   expect(longer.result.layout_corrections).toBe(1);
@@ -990,6 +995,12 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','Warm regards,','Ben Hale']);
   const standing=await run(thank,{targets:['t3'],literals:[]},false,finished,{layout:[fit('t3',3,1)]});
   expect(standing.result.layout_corrections).toBe(1);
+ });
+ it('accepts a short message for a long sample paragraph',()=>{
+  const sample=`${S2} ${S2} ${S2}`;
+  const short='We would love to see you again next month.';
+  expect(hyperOfficeDraftErrors({id:'t5',part:'word/document.xml',index:4,text:sample,characters:sample.length,body:true,letterBody:true},short)).toEqual([]);
+  expect(hyperOfficeDraftErrors({id:'t5',part:'word/document.xml',index:4,text:sample,characters:sample.length,body:true},short).join(' ')).toContain('Required range');
  });
  it('still ends the rewrite on a cut-off of any other call',async()=>{
   const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','Warm regards,','Ben Hale']);

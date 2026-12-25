@@ -405,7 +405,7 @@ function proseErrors(block: HyperOfficeBlock, text: unknown, min: number, max: n
   // A longer paragraph that takes an owner value only widens by that value's length; it is not cut to a stub.
   const widen=filled.reduce((sum,value)=>sum+value.length,0);
   const [low,high]=hyperOfficePlaceholders(block.text).length || (filled.length && shortLine(block.text)) ? [1,limit]
-    : [Math.max(1,min-widen),Math.min(max+widen,limit)];
+    : [block.letterBody ? 1 : Math.max(1,min-widen),Math.min(max+widen,limit)];
   if (text.length < low || text.length > high) errors.push(`The current text has ${text.length} characters. Required range: ${low}–${high}.`);
   // The sample text of a letter body is replaced as a whole: none of its words or numbers is required.
   if (block.letterBody) return errors;
@@ -832,10 +832,11 @@ export async function hyperRewriteOffice(input: {
     fs.writeFileSync(planPath,JSON.stringify(plan),{mode:0o600});
     await cli([format,'apply-blocks','--input',source,'--plan',planPath,'--out',output]);
     layout=await cli<HyperLayout>([format,'check-layout','--input',source,'--candidate',output,'--plan',planPath,'--outdir',path.join(directory,'managed-layout')]);
-    // The owner's message in a letter paragraph may take fewer lines than the template's long sample: that is not a fault.
+    // The owner's message in a letter paragraph may take fewer lines than the template's long sample: that is not a fault,
+    // and neither are the closing and sender lines below it moving up.
     const shorter = layout.issues.filter(issue => issue.type==='text_fit' && typeof issue.id==='string' && letterBody.has(issue.id)
       && typeof issue.generated_lines==='number' && typeof issue.source_lines==='number' && issue.generated_lines<issue.source_lines);
-    if (shorter.length) { const issues = layout.issues.filter(issue => !shorter.includes(issue)); layout = { ...layout, ok: !issues.length, issues }; }
+    if (shorter.length) { const issues = layout.issues.filter(issue => !shorter.includes(issue) && issue.type!=='unchanged_text_position'); layout = { ...layout, ok: !issues.length, issues }; }
     if (layout.ok) break;
     if (layout.issues.some(issue => ['structure','content','render'].includes(issue.type))) throw new Error(`The copy failed its immutable content/structure contract or could not be opened like the original: ${JSON.stringify(layout.issues)}. No output was published.`);
     const repair = new Map<string,HyperOfficeBlock>();
