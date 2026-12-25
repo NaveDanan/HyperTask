@@ -4,7 +4,7 @@ import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
 import { hyperBotTemplateFileName, type HyperBotTemplateItem } from '@shared/HyperBotTemplates';
 import type { HyperBotBrainFile } from '@shared/HyperBotNotes';
 import { HyperFolderBrowser, type HyperFolderFileItem, type HyperFolderOpenResult } from '@/components/HyperFolderBrowser';
-import { useHyperBotPreview } from './HyperBotPreview';
+import { hyperBotFilesChanged, useHyperBotPreview } from './HyperBotPreview';
 import { HYPER_BOT_BRAIN_FOLDERS, hyperBotFileTarget, hyperBotLoadProjectFolders, hyperBotProjectFolderNames, type HyperBotProjectFolderListing } from './HyperBotProjectFiles';
 
 /** The chosen layout and sort are a per-user preference shared by every bot folder. */
@@ -116,6 +116,7 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
     if (!api) throw new Error(trNow('hyperBots.files.unavailable'));
     const result = await api.deleteFile(hyperBotFileTarget(botId, file));
     if (!result.ok) throw new Error(result.message);
+    hyperBotFilesChanged();
     const { projectId } = file;
     if (projectId) setProjects(current => current.map(project => project.projectId === projectId ? { ...project, files: result.value } : project));
     else setFiles(result.value);

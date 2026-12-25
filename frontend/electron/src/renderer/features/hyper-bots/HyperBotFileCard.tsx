@@ -6,7 +6,7 @@ import type { IpcResult } from '@shared/api';
 import { Button } from '@/components/ui/button';
 import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
 import { textDirection } from '@/lib/HyperTextDirection';
-import { hyperBotPreviewTarget, useHyperBotPreview } from './HyperBotPreview';
+import { hyperBotFilesChanged, hyperBotPreviewTarget, useHyperBotPreview } from './HyperBotPreview';
 
 function sizeLabel(size: number, locale: string) {
   const unit = size < 1024 ? 'byte' : size < 1024 * 1024 ? 'kilobyte' : 'megabyte';
@@ -68,7 +68,7 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
       {api && <div className="hb-file-actions">
         {confirm && onDelete ? <>
           <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>{tr('hyperBots.common.keep')}</Button>
-          <Button size="sm" variant="destructive" disabled={working} onClick={() => void act(() => api.deleteFile(target), onDelete)}>{tr('hyperBots.files.deleteFile')}</Button>
+          <Button size="sm" variant="destructive" disabled={working} onClick={() => void act(() => api.deleteFile(target), files => { hyperBotFilesChanged(); onDelete(files); })}>{tr('hyperBots.files.deleteFile')}</Button>
         </> : <>
           <Button size="sm" variant="ghost" className="hb-file-action-btn" disabled={working} aria-label={tr('hyperBots.files.downloadNamed', { namedArgs: { name: file.name } })} onClick={() => void act(() => api.saveFile(target), setSaved)}><Download size={13} aria-hidden="true" /><span>{tr('hyperBots.files.download')}</span></Button>
           <Button size="sm" variant="ghost" className="hb-file-action-btn" disabled={working} aria-label={preview === null ? tr('hyperBots.files.openNamed', { namedArgs: { name: file.name } }) : tr('hyperBots.files.closePreview', { namedArgs: { name: file.name } })}

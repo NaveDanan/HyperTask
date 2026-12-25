@@ -4,7 +4,8 @@ import { code } from '@streamdown/code';
 import { cn } from '@/lib/utils';
 import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
-import { HyperCitation } from './citations';
+import { Children, cloneElement, createContext, isValidElement, useContext, type ComponentProps, type ReactNode } from 'react';
+import { HyperCitation, hyperSafeHref } from './citations';
 import { hyperRehypeHeadingIds } from './HyperMarkdownFragments';
 import { useTr } from '@/i18n';
 type MarkdownRoot = Extract<NonNullable<Parameters<AllowElement>[2]>, { type: 'root' }>;
@@ -25,7 +26,9 @@ function prose(node: MarkdownNode): string {
 }
 
 /** Inline content of a block: its own blocks (paragraphs of a list item, nested lists, code) get their own visit. */
-const inlineTags = new Set(['a', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'span', 'small']);
+/** A relative link as a reply's file link may draw it (hyperFileLinkSources): inline, the link inside it as before. */
+const FILE_LINK_TAG = 'hyper-file-link';
+const inlineTags = new Set([FILE_LINK_TAG, 'a', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'span', 'small']);
 
 type MarkdownInline = MarkdownElement['children'][number];
 
@@ -78,7 +81,8 @@ function isolateRun(run: MarkdownInline[], context: string): MarkdownInline[] {
       out.push({ type: 'element', tagName: 'bdi', properties: { dir: textDirection(full.slice(range[0], range[1])) ?? 'auto', dataHyperIsolate: '' }, children: group });
     } else {
       const piece = pieces[index++]!;
-      if (piece.node.type === 'element' && piece.node.tagName !== 'code') isolateValues(piece.node, context);
+      if (piece.node.type === 'element' && piece.node.tagName === FILE_LINK_TAG) piece.node.children.forEach(link => link.type === 'element' && isolateValues(link, context));
+      else if (piece.node.type === 'element' && piece.node.tagName !== 'code') isolateValues(piece.node, context);
       out.push(piece.node);
     }
   }
@@ -141,21 +145,99 @@ export function hyperMarkdownTranslations(tr: (key: string) => string): Streamdo
   })) as unknown as StreamdownTranslations;
 }
 
+/**
+ * Files a reply may name: `match` finds the file an inline code span or a link that is not http(s)/mail names (null:
+ * none, and it stays as it is), `render` draws its link, with the link's own label for a link. Both are asked while
+ * drawing, so a new lookup redraws what it changes without reading the Markdown again.
+ */
+export interface HyperMarkdownFileLinks { match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
+/** The text of drawn Markdown children that are text only, or null when they hold formatting or other elements. */
+export const hyperMarkdownPlainText = (children: ReactNode): string | null => {
+  if (typeof children === 'string' || typeof children === 'number') return String(children);
+  if (!Array.isArray(children)) return null;
+  const parts = children.map(hyperMarkdownPlainText);
+  return parts.every(part => part !== null) ? parts.join('') : null;
+};
+/** Marks code in a link's label, which stays code (no link in a link). */
+const LINK_LABEL = 'dataHyperLinkLabel';
+const labelCode = (node: MarkdownNode) => {
+  if (node.type !== 'element') return;
+  if (node.tagName === 'code') node.properties[LINK_LABEL] = 'true';
+  node.children.forEach(child => labelCode(child as MarkdownNode));
+};
+type MarkdownParent = { children: MarkdownNode[] };
+/**
+ * Runs after sanitizing and before harden: each relative link with a destination is wrapped, the destination kept as
+ * written, and harden then draws the link inside as before. Drawing chooses the file link or what harden made. It looks
+ * nothing up, so every reply shares one processor (Streamdown keeps one per plugin name).
+ */
+function hyperFileLinkSources() {
+  const visit = (parent: MarkdownParent) => parent.children.forEach((node, index) => {
+    if (node.type !== 'element') return;
+    if (node.tagName !== 'a') { visit(node as MarkdownParent); return; }
+    node.children.forEach(child => labelCode(child as MarkdownNode));
+    const href = node.properties.href;
+    if (typeof href !== 'string' || !href || href.startsWith('#') || hyperSafeHref(href)) return;
+    parent.children[index] = { type: 'element', tagName: FILE_LINK_TAG, properties: { dataHref: href }, children: [node] } as MarkdownNode;
+  });
+  return (tree: MarkdownParent) => visit(tree);
+}
+/** The reply's file links, for the components Streamdown draws. */
+const HyperMarkdownFiles = createContext<HyperMarkdownFileLinks | undefined>(undefined);
+/** The label of a link as harden drew it: the link's children, or a blocked link's without its " [blocked]". */
+function drawnLabel(link: ReactNode): ReactNode {
+  if (!isValidElement<{ title?: unknown; children?: ReactNode }>(link)) return undefined;
+  const label = Children.toArray(link.props.children);
+  const last = label.at(-1);
+  // Harden's blocked form is a plain span; a link that stayed a link (its own title whatever it says) keeps its label.
+  if (link.type === 'span' && typeof link.props.title === 'string' && link.props.title.startsWith('Blocked URL: ') && typeof last === 'string' && last.endsWith(' [blocked]')) {
+    const kept = last.slice(0, -' [blocked]'.length);
+    label.splice(-1, 1, ...kept ? [kept] : []);
+  }
+  return label.length === 1 ? label[0] : label;
+}
+function HyperMarkdownFileLink({ node: _node, 'data-href': href, children, ...given }: Record<string, unknown>) {
+  const files = useContext(HyperMarkdownFiles);
+  const file = files && typeof href === 'string' ? files.match(href, 'link') : null;
+  const [link] = Children.toArray(children as ReactNode);
+  if (file != null) return files!.render(file, drawnLabel(link));
+  // What Streamdown gives the wrapper in the link's place (data-block in a <pre>) belongs to the link as drawn.
+  return Object.keys(given).length && isValidElement<Record<string, unknown>>(link) ? cloneElement(link, given) : <>{children as ReactNode}</>;
+}
+/** Streamdown's own inline code look, kept for code that names no file. */
+function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper-link-label': inLink, ...props }: ComponentProps<'code'> & { node?: unknown; 'data-hyper-link-label'?: unknown }) {
+  const files = useContext(HyperMarkdownFiles);
+  const text = files && inLink == null ? hyperMarkdownPlainText(children) : null;
+  const file = text != null ? files!.match(text, 'code') : null;
+  return file != null ? files!.render(file, text)
+    : <code className={cn('rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className)} data-streamdown="inline-code" {...props}>{children}</code>;
+}
+const fileLinkPlugins = (directional: boolean) => {
+  const { harden, ...before } = defaultRehypePlugins;
+  return [...Object.values(before), hyperFileLinkSources, ...harden ? [harden] : [], ...directional ? [directionalMarkdown] : []];
+};
+const fileLinkRehypePlugins = { plain: fileLinkPlugins(false), directional: fileLinkPlugins(true) };
+
 export interface HyperMarkdownProps {
   content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void;
   /** A document of its own (the file preview): headings get ids and '#…' links scroll to them. Chat leaves '#…' links as text. */
   fragmentLinks?: boolean;
+  /** Files a chat reply's code and relative links may name. */
+  fileLinks?: HyperMarkdownFileLinks;
 }
-export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink, fragmentLinks = false }: HyperMarkdownProps) {
+export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink, fragmentLinks = false, fileLinks }: HyperMarkdownProps) {
   const { tr } = useTr();
   // Word wrap and the code size of the Appearance settings (styles/appearance-typography.css) apply here.
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
-  const markdown = <Streamdown
+  const rehypePlugins = fileLinks ? fileLinkRehypePlugins[directional ? 'directional' : 'plain']
+    : fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined;
+  const markdown = <HyperMarkdownFiles.Provider value={fileLinks}><Streamdown
+    key={fileLinks ? 'files' : 'plain'}
     plugins={{ code }}
     // A document is parsed whole, so heading ids are unique across it; chat keeps streaming.
     mode={fragmentLinks ? 'static' : undefined}
     translations={hyperMarkdownTranslations(tr)}
-    rehypePlugins={fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined}
+    rehypePlugins={rehypePlugins}
     skipHtml
     // Model and tool text cannot initiate passive resource requests or image preloads.
     urlTransform={(url, key, node) => node.tagName === 'img' || ['src', 'srcSet', 'srcset', 'poster'].includes(key) ? undefined : url}
@@ -164,8 +246,9 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
     components={{
       img: ({ alt }) => <span className="text-muted-foreground" data-hyper-markdown-image="blocked">{alt || tr('hyperOpenBot.transcript.imageNotDisplayed')}</span>,
       a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink} fragmentLinks={fragmentLinks}>{children}</HyperCitation>,
+      ...(fileLinks && { inlineCode: HyperMarkdownInlineCode, [FILE_LINK_TAG]: HyperMarkdownFileLink }),
     }}
-  >{content}</Streamdown>;
+  >{content}</Streamdown></HyperMarkdownFiles.Provider>;
   // Fragment links look for their target only inside this wrapper.
   return fragmentLinks ? <div data-hyper-markdown-fragments="" className="contents">{markdown}</div> : markdown;
 }
