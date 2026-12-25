@@ -50,6 +50,33 @@ it('closes others, the tabs after one, and all; moves a tab; keeps the panel shu
   expect(A.patchTab(panel, b, { rendered: false, wrap: true }).tabs[1]).toMatchObject({ rendered: false, wrap: true });
 });
 
+it('hiding the panel or closing its last tab restores it from maximised, so the next file opens beside the chat', () => {
+  const maximized = A.setMaximized(opened('a', 'b'), true);
+  expect(A.setOpen(maximized, false)).toMatchObject({ open: false, maximized: false });
+  expect(A.setOpen(A.setOpen(maximized, false), true)).toMatchObject({ open: true, maximized: false });
+  // Showing it again does not change a maximised panel that is open.
+  expect(A.setOpen(maximized, true)).toBe(maximized);
+  expect(A.closeAll(maximized)).toMatchObject({ open: false, maximized: false, tabs: [] });
+});
+
+it('reopens the most recently closed tab with its view choices, once', () => {
+  const b = hyperFilePreviewTabId(target('b.md'));
+  let panel = A.patchTab(opened('a.md', 'b.md', 'c.md'), b, { rendered: false });
+  expect(A.reopen(panel)).toBeNull();
+  panel = A.close(A.close(panel, b), hyperFilePreviewTabId(target('c.md')));
+  panel = A.reopen(panel)!;
+  expect(ids(panel)).toEqual(['a.md', 'c.md']);
+  expect(active(panel)).toBe('c.md');
+  panel = A.reopen(panel)!;
+  expect(ids(panel)).toEqual(['a.md', 'c.md', 'b.md']);
+  expect(panel.tabs[2]).toMatchObject({ rendered: false });
+  expect(A.reopen(panel)).toBeNull();
+  // Closing every tab keeps them for reopening, and opens the panel again.
+  panel = A.reopen(A.closeAll(panel))!;
+  expect(panel.open).toBe(true);
+  expect(ids(panel)).toHaveLength(1);
+});
+
 it('keeps at most 30 tabs, closing the first other tab', () => {
   const names = Array.from({ length: 31 }, (_, index) => `f${index}.txt`);
   const panel = opened(...names);

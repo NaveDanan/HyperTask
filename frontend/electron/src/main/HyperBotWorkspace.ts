@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  HYPER_BOT_FILE_BYTES, HYPER_BOT_IMAGE_BYTES, HYPER_BOT_IMAGE_COUNT, HYPER_BOT_UPLOAD_COUNT,
+  HYPER_BOT_FILE_BYTES, HYPER_BOT_FILE_GONE, HYPER_BOT_IMAGE_BYTES, HYPER_BOT_IMAGE_COUNT, HYPER_BOT_UPLOAD_COUNT,
   HyperBotFileBotId, HyperBotFileName, HyperBotProjectId, HyperBotUploads,
   hyperBotFileExtension, hyperBotIsTextFile,
   type HyperBotArtifact, type HyperBotAttachment, type HyperBotFileInfo, type HyperBotFileScope,
@@ -139,7 +139,7 @@ export class HyperBotWorkspace {
   readInScope(scope: HyperBotFileScope, name: string, expectedDigest?: string): Buffer {
     const data = hyperBotDiskRead(this.scopeFilePath(scope, name), HYPER_BOT_FILE_BYTES);
     if (!data || (expectedDigest && digest(data) !== expectedDigest)) {
-      throw new SettingsError('state', 'This file was removed or changed.');
+      throw new SettingsError('state', HYPER_BOT_FILE_GONE);
     }
     return data;
   }

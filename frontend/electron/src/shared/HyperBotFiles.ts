@@ -59,6 +59,8 @@ export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
 export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
 /** The largest file the preview panel reads (the bot file limit). */
 export const HYPER_BOT_PREVIEW_BYTES = HYPER_BOT_FILE_BYTES;
+/** Main's error for a file that is gone, or that changed since the digest it was addressed with. */
+export const HYPER_BOT_FILE_GONE = 'This file was removed or changed.';
 /** A stored file's bytes, as the preview panel reads them. */
 export type HyperBotFileBytes = { name: string; size: number; data: Uint8Array };
 export const HyperBotFileTarget = z.strictObject({

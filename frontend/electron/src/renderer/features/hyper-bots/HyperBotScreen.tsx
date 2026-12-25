@@ -70,7 +70,8 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const [detailsOpen, setDetailsOpen] = useState(() => sessionDetailsOpen ?? (typeof window === 'undefined' || window.innerWidth >= 1100));
   const chromePanel = useHyperChromePanel(330, !!state.snapshot);
   const [modal, setModal] = useState<'create' | 'group' | 'settings' | 'personalization' | 'files' | 'vault' | null>(null);
-  const [screenWidth, setScreenWidth] = useState(() => typeof window === 'undefined' ? 1280 : window.innerWidth);
+  // The width the chat and the preview share: the screen less a bot list shown inside it (not in the app's menu).
+  const [rowWidth, setRowWidth] = useState(() => typeof window === 'undefined' ? 1280 : window.innerWidth);
   // The loading screen and the chat are different elements, so the chat's element is observed once it is shown.
   const ready = !!state.snapshot;
   useEffect(() => {
@@ -79,7 +80,8 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
       const width = entries[0]?.contentRect.width ?? 0;
       // A removed element reports a width of 0.
       if (!width) return;
-      setScreenWidth(width);
+      const node = root.current;
+      setRowWidth(width - (node ? [...node.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0) : 0));
       if (sessionDetailsOpen === undefined) setDetailsOpen(width >= 1100);
     });
     observer.observe(root.current); return () => observer.disconnect();
@@ -104,6 +106,20 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [hasTabs, updatePanel]);
+  // A bot that finishes a tool step, a run or an approved action may have changed a file on show: it is read again, as
+  // T3 Code reads an open file again after each workspace change. Bursts of events are read once.
+  const [filesChanged, setFilesChanged] = useState(0);
+  useEffect(() => {
+    if (!hasTabs || typeof previewApi?.onEvent !== 'function') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = previewApi.onEvent(event => {
+      const changes = event.type === 'agent' ? event.event.kind === 'tool.completed' : event.type === 'run' || event.type === 'approval';
+      if (!changes) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => setFilesChanged(value => value + 1), 250);
+    });
+    return () => { clearTimeout(timer); off(); };
+  }, [hasTabs, previewApi]);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
   if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw className={state.phase === 'opening' ? 'animate-spin' : undefined} />{tr('hyperBots.common.refresh')}</Button></div></div>;
@@ -112,8 +128,10 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';
   const readyState = { ...state, snapshot };
   const previewOpen = hasTabs && panel.open;
-  const previewMode = screenWidth <= HYPER_FILE_PREVIEW_SHEET_WIDTH && !panel.maximized ? 'sheet' : 'inline';
+  const previewMode = rowWidth < HYPER_FILE_PREVIEW_SHEET_WIDTH && !panel.maximized ? 'sheet' : 'inline';
   const coveredByPreview = previewOpen && panel.maximized;
+  // The sheet is modal: the chat behind it takes no focus or clicks.
+  const chatInert = coveredByPreview || (previewOpen && previewMode === 'sheet');
   const previewOrigin = (target: HyperBotFileTarget) => target.projectName ?? (target.folder === 'memory' ? tr('hyperBots.preview.memory') : target.folder === 'soul' ? tr('hyperBots.preview.soul') : tr('hyperBots.files.title'));
   // The chat and the panel share the row less the inline sidebar, when the sidebar is not in the app chrome.
   const previewRow = (host: HTMLElement) => {
@@ -128,11 +146,11 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
       // While the preview has the right side, Details hides it and comes back; the preview's tabs stay.
       onDetails={() => { if (previewOpen) { updatePanel(current => preview.setOpen(current, false)); toggleDetails(true); } else toggleDetails(!detailsOpen); }}
       preview={hasTabs ? { open: panel.open, onToggle: () => updatePanel(current => preview.setOpen(current, !current.open)) } : undefined}
-      hidden={coveredByPreview} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
+      hidden={chatInert} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
     {/* Mounted while closed too, so a later open or close animates and a panel restored open at start does not. */}
     {previewApi && <>
       {previewOpen && previewMode === 'sheet' && <button type="button" className="hfp-scrim" aria-label={tr('hyperBots.preview.hide')} onClick={() => updatePanel(current => preview.setOpen(current, false))} />}
-      <HyperFilePreviewPanel key={previewScope} panel={panel} mode={previewMode} direction={direction} api={previewApi} originOf={previewOrigin} measureRow={previewRow} update={updatePanel} />
+      <HyperFilePreviewPanel key={previewScope} panel={panel} mode={previewMode} direction={direction} api={previewApi} originOf={previewOrigin} measureRow={previewRow} update={updatePanel} refreshKey={String(filesChanged)} />
     </>}
     {detailsOpen && !previewOpen && <>
       <button type="button" className="details-scrim" aria-label={tr('hyperBots.screen.dismissDetails')} onClick={() => toggleDetails(false)} />

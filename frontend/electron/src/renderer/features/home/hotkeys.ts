@@ -4,6 +4,7 @@ import { KeyValueStorage } from '@/startup/kv';
 import { appearanceActions, effectiveBrightness, useAppearanceStore } from '@/theme/appearance-store';
 import { tabsActions, useTabsStore } from '../tabs/tabs-store';
 import { homeSettingActions, useHomeSettingStore } from './home-setting-store';
+import { hyperRunTabShortcut } from './HyperTabShortcuts';
 import { createNewPage, openSettings, renameSelectedView, switchToNextSpace, toggleCommandPalette } from './notifiers';
 
 const isMac = navigator.userAgent.includes('Mac');
@@ -33,7 +34,10 @@ export function useHomeHotKeys() {
         const dark = effectiveBrightness(useAppearanceStore.getState()) === 'dark';
         void appearanceActions.setThemeMode(dark ? ThemeModePB.Light : ThemeModePB.Dark);
       } else if (key.toLowerCase() === 'w' && !event.shiftKey) {
-        tabsActions.closeCurrentTab();
+        // A page with its own tabs (the Hyper-Bot file preview) closes its active tab first.
+        if (!hyperRunTabShortcut('close')) tabsActions.closeCurrentTab();
+      } else if (event.shiftKey && (key.toLowerCase() === 't' || event.code === 'KeyT')) {
+        handled = hyperRunTabShortcut('reopen');
       } else if (key === 'PageUp') {
         tabsActions.selectTab(useTabsStore.getState().currentIndex - 1);
       } else if (key === 'PageDown') {
