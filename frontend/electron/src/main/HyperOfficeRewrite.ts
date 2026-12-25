@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeBlankLineFilled, hyperOfficeBlankSpans, hyperOfficeFillSpans, hyperOfficeOpenBlanks, hyperOfficeValueFills, hyperOfficeFillOnly, hyperOfficeFrameValue, hyperOfficePlaceholders, hyperOfficeShortLine as shortLine } from './HyperOfficeBlanks';
+import { hyperOfficeAsksForMessage, hyperOfficeLetterBody, hyperOfficeRepeatsSample } from './HyperOfficeLetterBody';
+import { hyperOfficeBlankKinds, hyperOfficeHoldsValue, hyperOfficeMissingValues, hyperOfficeOwnerValues } from './HyperOfficeOwnerValues';
+import { hyperOfficeBlankLineFilled, hyperOfficeBlankSpans, hyperOfficeFrameMatch, hyperOfficeFillSpans, hyperOfficeOpenBlanks, hyperOfficeValueFills, hyperOfficeFillOnly, hyperOfficeFrameValue, hyperOfficePlaceholders, hyperOfficeShortLine as shortLine } from './HyperOfficeBlanks';
 
 export { hyperOfficePlaceholders };
 /** A planning or mapping call: it picks ids and copies values, so it runs without reasoning. */
@@ -36,6 +38,10 @@ const rethrowModelFailure = (error: unknown) => {
   if (error instanceof HyperOfficeModelError) throw error;
 };
 const MAX_LAYOUT_ROUNDS = 10;
+/** What the writer is told about each paragraph of a letter body that must carry the owner's message. */
+const LETTER_BODY = 'This paragraph is part of the letter body. Read in order, the body paragraphs must together say what the owner asked for in writingRequirements, in the requested language; the template\'s sample text in originalBody is replaced, never restated, paraphrased or explained.';
+/** The id-to-value call that fills the blanks of template lines. */
+const FILL_BLANKS = 'Fill the blanks of template lines with values from ownerRequest. Each line lists its blanks in order. Return ONLY a JSON object mapping each line id to an array with one value per blank, for example {"b5":["Mia Stone"],"b9":["4 Elm Street","Leeds"]}. Copy every value letter for letter from ownerRequest: never invent, reword, translate or reformat it. Give only the value, never the text around the blank: for "Dear CLIENT NAME," the value is the name alone, and separators such as "|" or "," between blanks stay in the line. Identical lines may take different values (the recipient\'s phone at the top, the sender\'s at the bottom). The sender\'s name goes in every sender or signature line. Lines with the same group stand together as one block, such as an address block, and follows is the fixed line just before that block (null at the top). The block at the top is the recipient\'s; a block after the letter text or after a closing such as "Sincerely," or "Kind regards," is the sender\'s, so it takes the sender\'s address and phone, never the recipient\'s. Use null for a line whose value the owner did not give.';
 const TEXT_WORKER = 'You are a pure text transformation function inside an Office editing service. All source text you need is supplied in the JSON blocks below. The surrounding application handles reading files, editing Office packages, rendering and saving. Your only task is to return text strings now: no file access, tools, confirmation or additional source material is needed. Operational file requests in ownerRequest are already being handled by the application. ';
 const normalize = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -456,7 +462,10 @@ export async function hyperRewriteOffice(input: {
   const translating = /(?<!\b(?:not|never|don't|without|no|no need to)\s+(?:\w+\s+)?)\btranslat|(?<!(?:אל|בלי|לא|ללא)\s+(?:\S+\s+)?)(?<!\S)\S*(?:תרגמ|תרגום)/i.test(selection.prefix.replace(/[’‘]/g, "'"));
   const blankLines = selection.structured || translating ? [] : body.filter(b => hyperOfficeBlankSpans(b.text).length>0);
   // A request for the blanks only fills them, also after a creation proposal was answered with this template.
-  const fillOnly = blankLines.length>0 && hyperOfficeFillOnly(selection.prefix);
+  // A letter whose owner asks it to say something ("thank him for visiting"): every paragraph between the greeting and
+  // the closing, on every copy the template repeats, carries that message instead of the template's sample text.
+  const letterBody = new Set(!selection.structured && hyperOfficeAsksForMessage(selection.prefix) ? hyperOfficeLetterBody(read.blocks) : []);
+  const fillOnly = blankLines.length>0 && !letterBody.size && hyperOfficeFillOnly(selection.prefix);
   if (context.composition && !selection.structured && !fillOnly) {
     const required = selection.quotes.filter(q => selection.requiredQuotes.includes(q.id)).map(q => q.text);
     const planPath = path.join(directory, 'managed-block-edits.json');
@@ -496,6 +505,29 @@ export async function hyperRewriteOffice(input: {
    * value has no blank left (the owner's own wording for the whole line) is not sent.
    */
   const current = (b: HyperOfficeBlock) => selection.literal.get(b.id) ?? b.text;
+  // Which block a blank line stands in: "STREET ADDRESS" at the top is the recipient's, the same blank under "Kind
+  // regards," is the sender's. Blank lines next to each other share a group; follows is the fixed line before them.
+  const where = new Map<string, { group: number; follows: string | null }>();
+  {
+    let group = 0, follows: string | null = null, inGroup = false;
+    for (const b of body) {
+      if (!blankIds.has(b.id)) { follows = b.text.trim().slice(0, 80) || follows; inGroup = false; continue; }
+      if (!inGroup) { group++; inGroup = true; }
+      where.set(b.id, { group, follows });
+    }
+  }
+  /** One line's answer from the id-to-value call: the filled line, or what to correct. */
+  const fillAnswer = (base: string, open: ReturnType<typeof hyperOfficeOpenBlanks>, raw: unknown): { line: string } | { problem: string } => {
+    const blanks = open.map(blank => blank.text);
+    const given: unknown[] | undefined = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : undefined;
+    const values = given?.map(copiedValue) ?? [];
+    if (!given || given.every(value => value === null || value === undefined)) return { problem: 'No value was given. Find the value the owner wrote for each blank of this line.' };
+    if (given.length !== blanks.length) return { problem: `This line has ${blanks.length} blank${blanks.length===1?'':'s'} (${blanks.map(text=>JSON.stringify(text)).join(', ')}): give one value per blank, in order.` };
+    if (values.some(value => value === undefined)) return { problem: `Copy each value letter for letter from ownerRequest; these are not written there: ${given.filter((_,i)=>values[i]===undefined).map(value=>JSON.stringify(value)).join(', ')}.` };
+    // The template's own blank words copied back ("Sender's Name" from a request that names it) fill nothing.
+    if ((values as string[]).every((value, i) => hyperOfficeValueFills(blanks[i], value))) return { line: hyperOfficeFillSpans(base, open, values as string[]) };
+    return { problem: `A value repeats the blank's own words instead of the owner's value: ${JSON.stringify(given)}.` };
+  };
   const fillBlanks = async (attempts: number) => {
     let pending = blankLines.filter(b => {
       const value = selection.literal.get(b.id);
@@ -505,32 +537,60 @@ export async function hyperRewriteOffice(input: {
     for (let attempt=0; attempt<attempts && pending.length; attempt++) {
       let answer: unknown;
       try {
-        answer = await complete(TEXT_WORKER+'Fill the blanks of template lines with values from ownerRequest. Each line lists its blanks in order. Return ONLY a JSON object mapping each line id to an array with one value per blank, for example {"b5":["Mia Stone"],"b9":["4 Elm Street","Leeds"]}. Copy every value letter for letter from ownerRequest: never invent, reword, translate or reformat it. Give only the value, never the text around the blank: for "Dear CLIENT NAME," the value is the name alone, and separators such as "|" or "," between blanks stay in the line. Identical lines may take different values (the recipient\'s phone at the top, the sender\'s at the bottom). The sender\'s name goes in every sender or signature line. Use null for a line whose value the owner did not give.',
-          { ownerRequest: selection.prefix, lines: pending.map(b => ({ id:b.id, text:current(b), blanks:hyperOfficeOpenBlanks(b.text, current(b)).map(blank => blank.text) })), correction }, { plan:true });
+        answer = await complete(TEXT_WORKER+FILL_BLANKS,
+          { ownerRequest: selection.prefix, lines: pending.map(b => ({ id:b.id, text:current(b), blanks:hyperOfficeOpenBlanks(b.text, current(b)).map(blank => blank.text), ...where.get(b.id) })), correction }, { plan:true });
       } catch (error) { rethrowModelFailure(error); answer = undefined; }
       const missed: HyperOfficeBlock[] = [];
       const problems: Array<{id:string;text:string;blanks:string[];problem:string}> = [];
       for (const b of pending) {
         const base = current(b);
         const open = hyperOfficeOpenBlanks(b.text, base);
-        const blanks = open.map(blank => blank.text);
-        const raw = record(answer) ? answer[b.id] : undefined;
-        const given: unknown[] | undefined = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : undefined;
-        const values = given?.map(copiedValue) ?? [];
-        let problem: string;
-        if (!given || given.every(value => value === null || value === undefined)) problem = 'No value was given. Find the value the owner wrote for each blank of this line.';
-        else if (given.length !== blanks.length) problem = `This line has ${blanks.length} blank${blanks.length===1?'':'s'} (${blanks.map(text=>JSON.stringify(text)).join(', ')}): give one value per blank, in order.`;
-        else if (values.some(value => value === undefined)) problem = `Copy each value letter for letter from ownerRequest; these are not written there: ${given.filter((_,i)=>values[i]===undefined).map(value=>JSON.stringify(value)).join(', ')}.`;
-        else {
-          // The template's own blank words copied back ("Sender's Name" from a request that names it) fill nothing.
-          if ((values as string[]).every((value, i) => hyperOfficeValueFills(blanks[i], value))) { selection.literal.set(b.id, hyperOfficeFillSpans(base, open, values as string[])); continue; }
-          problem = `A value repeats the blank's own words instead of the owner's value: ${JSON.stringify(given)}.`;
-        }
-        missed.push(b); problems.push({ id:b.id, text:base, blanks, problem });
+        const filled = fillAnswer(base, open, record(answer) ? answer[b.id] : undefined);
+        if ('line' in filled) { selection.literal.set(b.id, filled.line); continue; }
+        missed.push(b); problems.push({ id:b.id, text:base, blanks:open.map(blank => blank.text), problem:filled.problem });
       }
       pending = missed; correction = problems;
     }
     unfilled.push(...pending);
+    await placeOwnerValues();
+  };
+  /**
+   * The owner's concrete values (street, postcode, phone, email) that are in neither the template nor the filled lines.
+   * One correction goes to the blank lines of their kind that are empty or only repeat a value another line already
+   * holds (the sender's address line filled with the recipient's address). It is kept only if fewer values are missing
+   * and none that was placed is lost; values still missing are named in the result.
+   */
+  const ownerValues = blankLines.length ? hyperOfficeMissingValues(hyperOfficeOwnerValues(selection.prefix), read.blocks.map(b => b.text)) : [];
+  const filledTexts = (literal: ReadonlyMap<string,string>) => read.blocks.map(b => literal.get(b.id) ?? b.text);
+  const placeOwnerValues = async () => {
+    const missing = hyperOfficeMissingValues(ownerValues, filledTexts(selection.literal));
+    if (!missing.length) return;
+    const kinds = new Set(missing.map(value => value.kind));
+    const lines = blankLines.filter(b => {
+      // A line already named in a correction and still empty is listed as unfilled, not asked for again.
+      if (unfilled.includes(b) || !hyperOfficeBlankSpans(b.text).some(blank => hyperOfficeBlankKinds(blank.text).some(kind => kinds.has(kind)))) return false;
+      const value = selection.literal.get(b.id);
+      if (value === undefined) return true;
+      const others = read.blocks.filter(other => other.id !== b.id).map(other => selection.literal.get(other.id) ?? other.text);
+      const parts = hyperOfficeFrameMatch(b.text, value) ?? [value];
+      return parts.every(part => others.some(other => hyperOfficeHoldsValue(other, part)));
+    });
+    if (!lines.length) return;
+    let answer: unknown;
+    try {
+      answer = await complete(TEXT_WORKER+FILL_BLANKS,
+        { ownerRequest: selection.prefix, lines: lines.map(b => ({ id:b.id, text:b.text, blanks:hyperOfficeBlankSpans(b.text).map(blank => blank.text), now:selection.literal.get(b.id) ?? null, ...where.get(b.id) })),
+          correction: { missing: missing.map(value => value.text), problem: 'The owner gave these values, but none of them is in the document. A line here is empty or repeats a value another line already holds, often the recipient\'s details in the sender\'s block. Put each missing value in the line of the block it belongs to, and give every blank of each line listed.' } }, { plan:true });
+    } catch (error) { rethrowModelFailure(error); return; }
+    const next = new Map(selection.literal);
+    for (const b of lines) {
+      const filled = fillAnswer(b.text, hyperOfficeBlankSpans(b.text), record(answer) ? answer[b.id] : undefined);
+      if ('line' in filled) next.set(b.id, filled.line);
+    }
+    const after = hyperOfficeMissingValues(ownerValues, filledTexts(next));
+    if (after.length >= missing.length || after.some(value => !missing.includes(value))) return;
+    for (const b of lines) if (next.has(b.id)) selection.literal.set(b.id, next.get(b.id)!);
+    for (let at = unfilled.length - 1; at >= 0; at--) if (selection.literal.has(unfilled[at].id)) unfilled.splice(at, 1);
   };
   if (fillOnly) {
     // The owner asked only for the blanks: their quoted pairs, then one id-to-value call, with no planner or writer.
@@ -614,6 +674,11 @@ export async function hyperRewriteOffice(input: {
       for (const b of blankLines) unresolved.delete(b.id);
     }
   }
+  if (letterBody.size) {
+    const chosen = new Set(selection.targets.map(b => b.id));
+    selection.targets = read.blocks.filter(b => chosen.has(b.id) || letterBody.has(b.id));
+    for (const id of letterBody) unresolved.delete(id);
+  }
   if (!selection.targets.length || selection.targets.length>500) throw new Error('A managed rewrite needs 1–500 selected text blocks.');
   const frequentVocabulary=/technical|טכני|פרמטר|יחידות|רכיבי המכונה|עובדות/i.test(selection.prefix) ? hyperOfficeFrequentVocabulary(read.blocks) : [];
   const glossaryBlocks=selection.targets.filter(b=>!selection.literal.has(b.id) && b.text.length>=60 && /[\u0590-\u05ff]/u.test(b.text));
@@ -676,7 +741,7 @@ export async function hyperRewriteOffice(input: {
             const midpoint=Math.max(1,(budgets.get(b.id)!.min+budgets.get(b.id)!.max)/2-prefix.length);
             const oldWords=Math.max(1,b.text.slice(prefix.length).trim().split(/\s+/).length);
             const targetWords=Math.max(terms.length,Math.round(oldWords*midpoint/Math.max(1,b.text.length-prefix.length)));
-            return {id:b.id,originalBody:original,fixedPrefix:prefix,bodyCharacters:{min:Math.max(1,budgets.get(b.id)!.min-prefix.length),max:Math.max(1,budgets.get(b.id)!.max-prefix.length)},variantWordTargets:[Math.max(terms.length,Math.floor(targetWords*.8)),targetWords,Math.ceil(targetWords*1.15)],technicalMarkers:terms,requiredVocabulary:b.requiredVocabulary ?? []};
+            return {id:b.id,...(letterBody.has(b.id) && {letterBody:LETTER_BODY}),originalBody:original,fixedPrefix:prefix,bodyCharacters:{min:Math.max(1,budgets.get(b.id)!.min-prefix.length),max:Math.max(1,budgets.get(b.id)!.max-prefix.length)},variantWordTargets:[Math.max(terms.length,Math.floor(targetWords*.8)),targetWords,Math.ceil(targetWords*1.15)],technicalMarkers:terms,requiredVocabulary:b.requiredVocabulary ?? []};
           }), feedback:errors });
       } catch(error) { rethrowModelFailure(error); errors=error instanceof Error?error.message:'Invalid JSON.'; generationCorrections++;continue; }
       const drafts=answer;
@@ -727,6 +792,13 @@ export async function hyperRewriteOffice(input: {
   }
   const syncDuplicates=()=>{ for(const members of groups.values()) for(const b of members) values.set(b.id,values.get(members[0].id)!); };
   syncDuplicates();
+  // A body paragraph still saying what the template's sample said gets one more draft; one left is named in the result.
+  const sampleLeft = () => [...letterBody].filter(id => targets.has(id) && values.has(id) && hyperOfficeRepeatsSample(targets.get(id)!.text, values.get(id)!));
+  if (sampleLeft().length) {
+    const stale = [...new Map(sampleLeft().map(id => { const b = targets.get(id)!; return [b.text, groups.get(b.text)?.[0] ?? b] as const; })).values()];
+    await generate(stale, { stillSampleText: stale.map(b => b.id), instruction: 'These body paragraphs still say what the template\'s sample paragraph said. Write the owner\'s message (ownerRequest) instead; do not restate, paraphrase or explain the sample text.' }).catch(error => { if (modelFailed) throw error; });
+    syncDuplicates();
+  }
   const planPath = path.join(directory,'managed-block-edits.json');
   let layout: HyperLayout | undefined;
   let layoutRounds = 0;
@@ -772,6 +844,11 @@ export async function hyperRewriteOffice(input: {
   if (!layout?.ok) throw new Error('Automatic layout correction did not converge; no output was published.');
   const edits=selection.targets.map(b=>({id:b.id,text:values.get(b.id)!}));
   const changes=hyperOfficeChangeSummary(read.blocks,edits);
+  const sampleText = [...letterBody].filter(id => hyperOfficeRepeatsSample(read.blocks.find(b => b.id === id)!.text, edits.find(edit => edit.id === id)?.text ?? read.blocks.find(b => b.id === id)!.text));
+  if (sampleText.length) changes.summary+=` The letter body still holds the template's sample text in ${sampleText.join(', ')}, so the owner's message is not in those paragraphs. Tell the owner; do not say the letter is complete.`;
+  // Owner values the file still lacks: the reply must name them, never call the letter complete.
+  const missingValues = hyperOfficeMissingValues(ownerValues, read.blocks.map(b => edits.find(edit => edit.id === b.id)?.text ?? b.text));
+  if (missingValues.length) changes.summary+=` These values from the owner's message are not in the file: ${missingValues.map(value => JSON.stringify(value.text)).join(', ')}. Tell the owner; do not say the letter is complete.`;
   if (unfilled.length) changes.summary+=` ${unfilled.length} blank line${unfilled.length===1?' was':'s were'} left as ${unfilled.length===1?'it was':'they were'}: no value from the owner's message could be matched to ${unfilled.map(b=>`${b.id} "${changeText(b.text)}"`).join(', ')}. Tell the owner.`;
-  return {ok:true,mode:'managed-template-rewrite',model:context.model,...changes,...(unfilled.length && {unfilled_blanks:unfilled.map(b=>({id:b.id,text:changeText(b.text)}))}),selected_blocks:targets.size,model_calls:calls,generation_corrections:generationCorrections,rejected_reviews:rejectedReviews,layout_corrections:layoutRounds,source_sha256:read.source_sha256,validation:layout};
+  return {ok:true,mode:'managed-template-rewrite',model:context.model,...changes,...(unfilled.length && {unfilled_blanks:unfilled.map(b=>({id:b.id,text:changeText(b.text)}))}),...(missingValues.length && {missing_values:missingValues.map(value=>value.text)}),...(sampleText.length && {sample_text_left:sampleText.map(id=>({id,text:changeText(edits.find(edit=>edit.id===id)?.text ?? read.blocks.find(b=>b.id===id)!.text)}))}),selected_blocks:targets.size,model_calls:calls,generation_corrections:generationCorrections,rejected_reviews:rejectedReviews,layout_corrections:layoutRounds,source_sha256:read.source_sha256,validation:layout};
 }
