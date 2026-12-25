@@ -45,6 +45,16 @@ test('listMessages orders oldest->newest, limit keeps last N, beforeSeqOf', () =
   expect(s.listMessages('r1', { beforeSeqOf: 'missing' })).toEqual([]);
 });
 
+test('a local bot reply names the bot instance that wrote it, and nothing else does', () => {
+  const s = new HyperBotsStore(null);
+  const instance = s.botInstance('b1');
+  s.addMessage({ ...msg('r1', 'k1', 'asked'), localReplyBy: instance });
+  s.addMessage({ ...msg('r1', 'k2', 'reply'), author: { kind: 'bot', botId: 'b1' }, localReplyBy: instance });
+  s.addMessage({ ...msg('r1', 'k3', 'cloud reply'), author: { kind: 'bot', botId: 'b1' } });
+  expect(s.listMessages('r1').map(m => [m.text, m.botInstance])).toEqual([['asked', undefined], ['reply', instance], ['cloud reply', undefined]]);
+  expect(s.listMessages('r1')[0]).not.toHaveProperty('localReplyBy');
+});
+
 test('runs: create, update, model never changes, filters', () => {
   const s = new HyperBotsStore(null);
   const r = s.createRun(runInput());

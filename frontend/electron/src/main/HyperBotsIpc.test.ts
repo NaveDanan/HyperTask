@@ -399,6 +399,9 @@ it('serves a project files folder without any bot, so removing the first bot kee
       workspace!.ensureScopeFilesDir({ kind: 'project', projectId: id });
       fs.writeFileSync(path.join(workspace!.scopeFilesDir({ kind: 'project', projectId: id }), 'plan.md'), '# Plan');
     }
+    // A listing for a bot instance that is not the bot's current one (a deleted bot's replies) finds nothing.
+    expect(await call(B.ListFiles, { botId: 'scout', botInstance: '66666666-6666-4666-8666-666666666666' })).toMatchObject({ ok: false, message: expect.stringMatching(/removed or changed/) });
+    expect(await call(B.ListFiles, { botId: 'scout', projectId: project })).toEqual({ ok: true, value: [expect.objectContaining({ name: 'plan.md' })] });
     // The owner removes the first bot (the one the project page used to borrow).
     const settings = (await call(B.Open, {})).value.settings;
     expect(settings.bots[0].id).toBe('scout');

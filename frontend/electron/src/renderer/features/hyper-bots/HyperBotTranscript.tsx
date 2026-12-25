@@ -21,7 +21,7 @@ import { HyperBotMessageActions, HyperBotMessageEditor, hyperBotWriteClipboard }
 import { HyperBotsOutbox, hyperBotsEditable, type HyperBotsEditOutcome, type HyperBotsEditSession } from './HyperBotsController';
 import { hyperModelName } from '@/components/HyperModelCatalog';
 import { useHyperBotPreview } from './HyperBotPreview';
-import { HyperBotReplyFilesContext, HyperBotReplyMarkdown, useHyperBotReplyFileIndex } from './HyperBotReplyFiles';
+import { HyperBotReplyFilesContext, HyperBotReplyMarkdown, useHyperBotReplyFiles } from './HyperBotReplyFiles';
 import './HyperBotCoT.css';
 
 const clock = (iso: string, timeFormat: Intl.DateTimeFormat) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
@@ -144,7 +144,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const visible = new Set(snapshot.messages.map(message => message.id));
   const runIds = new Set(snapshot.runs.map(run => run.id));
   // File names in replies open in the preview panel when they name a file the bot or a project of this chat has.
-  const replyFiles = useHyperBotReplyFileIndex(typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots, snapshot, !!useHyperBotPreview());
+  const replyFiles = useHyperBotReplyFiles(typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots, snapshot, !!useHyperBotPreview());
 
   // Anchor each run right after its triggering message. When a long chat has not loaded that message, the run goes just
   // before its first loaded reply, so an old run never shows under the newest message; undefined = neither is loaded.
@@ -238,11 +238,11 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {!user && message.runEnd ? <HyperBotRunEndText message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />
               // A handed-over Word file with faults: HyperTask's own words, in the owner's language, instead of the model's.
               : !user && hyperBotHasFileFaults(message.fileChecks) ? <HyperBotFileChecks checks={message.fileChecks!} />
-              : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <HyperBotReplyMarkdown content={message.text} botId={message.author.kind === 'bot' ? message.author.botId : undefined} attachments={message.attachments} artifacts={message.artifacts} />)}
+              : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <HyperBotReplyMarkdown content={message.text} message={message} />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
             {/* Under the files: what was checked, and for a run that ended early (its own text above) what is wrong too. */}
             {!user && !!message.fileChecks?.length && (!!message.runEnd || !hyperBotHasFileFaults(message.fileChecks)) && <HyperBotFileChecks checks={message.fileChecks} />}
-            {!user && message.botDraft && hyperBotHasFileFaults(message.fileChecks) && <details className="hb-run-end__details"><summary>{tr('hyperBots.fileCheck.draft')}</summary><HyperBotReplyMarkdown content={message.botDraft} botId={message.author.kind === 'bot' ? message.author.botId : undefined} attachments={message.attachments} artifacts={message.artifacts} /></details>}
+            {!user && message.botDraft && hyperBotHasFileFaults(message.fileChecks) && <details className="hb-run-end__details"><summary>{tr('hyperBots.fileCheck.draft')}</summary><HyperBotReplyMarkdown content={message.botDraft} message={message} /></details>}
             {!user && message.runEnd && <HyperBotRunEndDetails message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />}
             {user && <div className="hb-request-footer">
               <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>

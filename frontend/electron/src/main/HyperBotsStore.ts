@@ -340,7 +340,9 @@ const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approv
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
+// A local reply names the bot instance that wrote it, so the renderer never takes its files from a bot deleted and created again under the same id.
+const strip = ({ localReplyBy, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage =>
+  copy({ ...m, ...(localReplyBy && m.author.kind === 'bot' && { botInstance: localReplyBy }) });
 export const hyperBotsRunSummary = ({ agentState: _agent, transcript: _t, externalSeen: _external, planReminder: _planReminder, openPlanNoticed: _openPlan, planToolSteps: _planSteps, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
   templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => copy(run);
 /** The renderer's view of an approval: the destination fingerprint stays in main. */

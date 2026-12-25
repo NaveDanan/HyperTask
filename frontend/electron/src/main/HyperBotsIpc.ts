@@ -240,9 +240,10 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   const FolderTarget = HyperBotPersonalizationTarget.extend({ projectId: HyperBotProjectId.optional() });
   const folderScope = ({ botId, projectId }: { botId: string; projectId?: string }, runtime: HyperBotsRuntime): Promise<HyperBotFileScope> =>
     runtime.fileScope(botId, projectId);
-  handle(B.ListFiles, FolderTarget, async (input, { runtime }) => {
+  // With botInstance, only while it is the bot's current instance (a reply names files of the bot that wrote it).
+  handle(B.ListFiles, FolderTarget.extend({ botInstance: z.uuid().optional() }), async (input, { runtime }) => {
     const scope = await folderScope(input, runtime);
-    return runtime.workspace(input.botId).listScope(scope);
+    return runtime.workspace(input.botId, input.botInstance).listScope(scope);
   });
   handle(B.ListProjectFolders, null, (_, { runtime }) => runtime.projectFolders());
   /** A brain area file addressed by the Files view (folder memory or soul): its path and current text. */

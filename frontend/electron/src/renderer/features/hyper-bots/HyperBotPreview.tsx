@@ -28,3 +28,11 @@ export function hyperBotFilesMayHaveChanged(event: HyperBotsEvent) {
   if (event.type === 'approval') return event.status === 'done' || event.status === 'failed';
   return false;
 }
+
+/** The owner changed stored files here (the Files view deleted one): listings kept elsewhere load again. */
+const filesChangedListeners = new Set<() => void>();
+export function hyperBotFilesChanged() { for (const listener of [...filesChangedListeners]) listener(); }
+export function hyperBotOnFilesChanged(listener: () => void) {
+  filesChangedListeners.add(listener);
+  return () => { filesChangedListeners.delete(listener); };
+}

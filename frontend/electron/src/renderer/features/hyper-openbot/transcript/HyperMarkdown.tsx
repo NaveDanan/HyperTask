@@ -141,56 +141,59 @@ export function hyperMarkdownTranslations(tr: (key: string) => string): Streamdo
 
 /**
  * Files a reply may name: `match` finds the file an inline code span or a link that is not http(s)/mail names (null:
- * none, and it stays as it is), `render` draws its link, with the link's own label for a link.
+ * none, and it stays as it is), `render` draws its link, with the link's own label for a link. `id` is the same only
+ * for lookups that give the same answers; the Markdown is drawn again when `key` (what the text's names resolve to)
+ * changes.
  */
-export interface HyperMarkdownFileLinks { match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
-const nodeText = (children: ReactNode): string => typeof children === 'string' || typeof children === 'number' ? String(children)
-  : Array.isArray(children) ? children.map(nodeText).join('') : '';
+export interface HyperMarkdownFileLinks { id: string; key: string; match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
+/** The text of drawn Markdown children. */
+export const hyperMarkdownText = (children: ReactNode): string => typeof children === 'string' || typeof children === 'number' ? String(children)
+  : Array.isArray(children) ? children.map(hyperMarkdownText).join('') : '';
 /** The element a matched link becomes, so the link checks that follow never see it as a web link. */
 const FILE_LINK_TAG = 'hyper-file-link';
+/** Marks code in a link's label, which stays code even where harden replaces the link (no link in a link). */
+const LINK_LABEL = 'dataHyperLinkLabel';
 /**
  * Runs after sanitizing and before harden, which turns a relative link into "label [blocked]": a link that names a file
  * becomes a file link element instead. Any other link is left to harden as before.
  */
 function fileLinkMarks(files: HyperMarkdownFileLinks) {
+  const label = (node: MarkdownNode) => {
+    if (node.type !== 'element') return;
+    if (node.tagName === 'code') node.properties[LINK_LABEL] = 'true';
+    node.children.forEach(child => label(child as MarkdownNode));
+  };
   const visit = (node: MarkdownNode) => {
     if (node.type !== 'element') return;
     const href = node.properties.href;
-    if (node.tagName === 'a' && typeof href === 'string' && !href.startsWith('#') && !hyperSafeHref(href) && files.match(href, 'link') != null) {
-      node.tagName = FILE_LINK_TAG;
-      node.properties = { dataHref: href };
+    if (node.tagName === 'a') {
+      node.children.forEach(child => label(child as MarkdownNode));
+      if (typeof href === 'string' && !href.startsWith('#') && !hyperSafeHref(href) && files.match(href, 'link') != null) {
+        node.tagName = FILE_LINK_TAG;
+        node.properties = { dataHref: href };
+      }
+      return;
     }
     node.children.forEach(child => visit(child as MarkdownNode));
   };
-  return () => (tree: { children: MarkdownNode[] }) => tree.children.forEach(visit);
+  const plugin = () => (tree: { children: MarkdownNode[] }) => tree.children.forEach(visit);
+  // Streamdown keeps one processor per plugin name: the name tells lookups apart (one for all would answer for another reply).
+  Object.defineProperty(plugin, 'name', { value: 'hyperFileLinks ' + files.id });
+  return plugin;
 }
-/**
- * Streamdown keeps drawn blocks until their place in the text changes, so new file links (a list that arrived or
- * changed) are drawn by mounting it again, keyed by this number.
- */
-const fileLinksDraws = new WeakMap<HyperMarkdownFileLinks, number>();
-let fileLinksDrawn = 0;
-const fileLinksDraw = (files: HyperMarkdownFileLinks) => {
-  if (!fileLinksDraws.has(files)) fileLinksDraws.set(files, ++fileLinksDrawn);
-  return fileLinksDraws.get(files)!;
-};
-/** The reply's file links; `inLink` inside a link's label, where code stays code (no link in a link). */
-const HyperMarkdownFiles = createContext<{ files?: HyperMarkdownFileLinks; inLink?: boolean }>({});
-const IN_LINK = { inLink: true };
-function HyperMarkdownLink({ href, children, onOpenLink }: { href?: string; children?: ReactNode; onOpenLink?: (href: string) => void }) {
-  return <HyperMarkdownFiles.Provider value={IN_LINK}><HyperCitation href={href ?? ''} onOpenLink={onOpenLink}>{children}</HyperCitation></HyperMarkdownFiles.Provider>;
-}
+/** The reply's file links, for the components Streamdown draws. */
+const HyperMarkdownFiles = createContext<HyperMarkdownFileLinks | undefined>(undefined);
 function HyperMarkdownFileLink({ 'data-href': href, children }: Record<string, unknown>) {
-  const { files } = useContext(HyperMarkdownFiles);
+  const files = useContext(HyperMarkdownFiles);
   const file = files && typeof href === 'string' ? files.match(href, 'link') : null;
-  return <HyperMarkdownFiles.Provider value={IN_LINK}>{file != null ? files!.render(file, children as ReactNode) : <bdi>{children as ReactNode}</bdi>}</HyperMarkdownFiles.Provider>;
+  return file != null ? files!.render(file, children as ReactNode) : <bdi>{children as ReactNode}</bdi>;
 }
 /** Streamdown's own inline code look, kept for code that names no file. */
-function HyperMarkdownInlineCode({ node: _node, className, children, ...props }: ComponentProps<'code'> & { node?: unknown }) {
-  const { files, inLink } = useContext(HyperMarkdownFiles);
-  const file = files && !inLink ? files.match(nodeText(children), 'code') : null;
+function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper-link-label': inLink, ...props }: ComponentProps<'code'> & { node?: unknown; 'data-hyper-link-label'?: unknown }) {
+  const files = useContext(HyperMarkdownFiles);
+  const file = files && inLink == null ? files.match(hyperMarkdownText(children), 'code') : null;
   return file != null ? files!.render(file)
-    : <code {...props} className={cn('rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className)} data-streamdown="inline-code">{children}</code>;
+    : <code className={cn('rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className)} data-streamdown="inline-code" {...props}>{children}</code>;
 }
 
 export interface HyperMarkdownProps { content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void; fileLinks?: HyperMarkdownFileLinks }
@@ -198,14 +201,17 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
   const { tr } = useTr();
   // Word wrap and the code size of the Appearance settings (styles/appearance-typography.css) apply here.
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
-  const files = useMemo(() => ({ files: fileLinks }), [fileLinks]);
+  // Streamdown keeps drawn blocks until their place in the text changes, so file links that were found, went or changed
+  // are drawn by mounting it again (fileLinks.key). Until then the plugin's lookup gives the same answers.
+  const drawn = fileLinks && 'files:' + fileLinks.key;
   const rehypePlugins = useMemo(() => {
     if (!fileLinks) return directional ? directionalRehypePlugins : undefined;
     const { harden, ...before } = defaultRehypePlugins;
     return [...Object.values(before), fileLinkMarks(fileLinks), ...harden ? [harden] : [], ...directional ? [directionalMarkdown] : []];
-  }, [directional, fileLinks]);
-  return <HyperMarkdownFiles.Provider value={files}><Streamdown
-    key={fileLinks ? fileLinksDraw(fileLinks) : 0}
+    // fileLinks is summed up by its id.
+  }, [directional, fileLinks?.id]);
+  return <HyperMarkdownFiles.Provider value={fileLinks}><Streamdown
+    key={drawn ?? 'plain'}
     plugins={{ code }}
     translations={hyperMarkdownTranslations(tr)}
     rehypePlugins={rehypePlugins}
@@ -216,7 +222,7 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
     className={cn('hyper-markdown min-w-0 break-words text-sm [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:p-2', wordWrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : '[&_pre]:whitespace-pre', preserveLineBreaks && 'whitespace-pre-line', directional && 'hyper-markdown-directional', className)}
     components={{
       img: ({ alt }) => <span className="text-muted-foreground" data-hyper-markdown-image="blocked">{alt || tr('hyperOpenBot.transcript.imageNotDisplayed')}</span>,
-      a: ({ href, children }) => <HyperMarkdownLink href={href} onOpenLink={onOpenLink}>{children}</HyperMarkdownLink>,
+      a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink}>{children}</HyperCitation>,
       ...(fileLinks && { inlineCode: HyperMarkdownInlineCode, [FILE_LINK_TAG]: HyperMarkdownFileLink }),
     }}
   >{content}</Streamdown></HyperMarkdownFiles.Provider>;
