@@ -40,9 +40,15 @@ INK = 235
 CHROMA = 48
 # Filled areas: ink that is still there after an erosion of this many points (thicker than letter strokes).
 FILL = 7
-# A border line runs along this share of the page, inside the outer part of the page.
-LINE_SHARE = 0.6
+# A page border: lines along all four sides, each running along this share of the page, in the outer part of it.
+LINE_SHARE = 0.75
 OUTER_SHARE = 0.15
+# A border is gone only when no side keeps a line this long (a shorter table or frame still has some).
+NO_LINE = 0.3
+# Lines are unbroken ink this many points long, counted in blocks of that length: letters and lines of text never are.
+RUN = 16
+# A picture, colour or fill area is gone when less than this share of the original's is left; less than half is unsure.
+GONE = 0.02
 # The outermost strip of the page, in points, and the ink in it that counts as content reaching the edge.
 EDGE = 3
 EDGE_PIXELS = 4
@@ -61,12 +67,19 @@ class HyperWordPage:
     ink: float
     colour: float
     fills: float
-    border: bool
+    # The share of the page the shortest of the four side lines runs along (0 when a side has none).
+    frame: float
+    # The share of the page the longest of the four side lines runs along.
+    reach: float
     edges: frozenset[str]
 
     @property
+    def border(self) -> bool:
+        return self.frame >= LINE_SHARE
+
+    @property
     def blank(self) -> bool:
-        return self.ink < BLANK
+        return self.ink < BLANK and not self.text and not self.pictures
 
 
 def _mask(channel: Image.Image, limit: int, *, above: bool = False) -> Image.Image:
@@ -78,24 +91,27 @@ def _share(mask: Image.Image) -> float:
     return mask.histogram()[255] / max(1, width * height)
 
 
-def _lines(mask: Image.Image) -> bool:
-    """Whether long lines run along all four sides of the page, as a page border does."""
+def _sides(mask: Image.Image) -> tuple[float, ...]:
+    """How far the longest line along each side of the page (left, right, top, bottom) runs, as a share of the page."""
     width, height = mask.size
-    columns = list(mask.resize((width, 1), Image.Resampling.BOX).tobytes())
-    rows = list(mask.resize((1, height), Image.Resampling.BOX).tobytes())
-    limit = 255 * LINE_SHARE
 
-    def found(values: list[int], start: int, end: int) -> bool:
-        return any(value >= limit for value in values[start:end])
+    def solid(image: Image.Image) -> Image.Image:
+        return image.point(lambda value: 255 if value >= 250 else 0)
 
+    # Blocks of RUN points along the line's direction that are wholly ink, then their share of each column or row.
+    down = solid(mask.resize((width, max(1, height // RUN)), Image.Resampling.BOX))
+    across = solid(mask.resize((max(1, width // RUN), height), Image.Resampling.BOX))
+    columns = list(down.resize((width, 1), Image.Resampling.BOX).tobytes())
+    rows = list(across.resize((1, height), Image.Resampling.BOX).tobytes())
     outer_x = max(1, int(width * OUTER_SHARE))
     outer_y = max(1, int(height * OUTER_SHARE))
-    return (
-        found(columns, 0, outer_x)
-        and found(columns, width - outer_x, width)
-        and found(rows, 0, outer_y)
-        and found(rows, height - outer_y, height)
+    sides = (
+        columns[:outer_x],
+        columns[width - outer_x :],
+        rows[:outer_y],
+        rows[height - outer_y :],
     )
+    return tuple(max(side) / 255 for side in sides)
 
 
 def _edges(mask: Image.Image) -> frozenset[str]:
@@ -174,6 +190,8 @@ def hyper_word_page(page) -> HyperWordPage:
     finally:
         textpage.close()
 
+    # Lines are measured without the filled areas: a band across the page is not a border.
+    sides = _sides(ImageChops.subtract(drawn, fills.filter(ImageFilter.MaxFilter(FILL + 2))))
     return HyperWordPage(
         size=(round(width, 1), round(height, 1)),
         text=text,
@@ -182,15 +200,20 @@ def hyper_word_page(page) -> HyperWordPage:
         ink=_share(ink),
         colour=_share(colour),
         fills=_share(fills),
-        border=_lines(drawn),
+        frame=min(sides),
+        reach=max(sides),
         edges=_edges(ink),
     )
 
 
+class _OutOfTime(Exception):
+    pass
+
+
 def hyper_word_pdf_pages(
-    pdf: Path, *, max_pages: int = MAX_RENDER_PAGES
+    pdf: Path, *, max_pages: int = MAX_RENDER_PAGES, deadline: float | None = None
 ) -> tuple[list[HyperWordPage], int]:
-    """Each page of `pdf` (at most `max_pages`) and how many pages it has."""
+    """Each page of `pdf` (at most `max_pages`) and how many pages it has, measured before `deadline` (monotonic)."""
     import pypdfium2 as pdfium
 
     document = pdfium.PdfDocument(str(pdf))
@@ -203,6 +226,8 @@ def hyper_word_pdf_pages(
                 pages.append(hyper_word_page(page))
             finally:
                 page.close()
+            if deadline is not None and time.monotonic() > deadline:
+                raise _OutOfTime
         return pages, total
     finally:
         document.close()
@@ -234,66 +259,54 @@ def hyper_word_compare_pages(
     result_total = result_total or len(result)
     found: list[dict] = []
 
+    # Pages past the measured ones may hold what seems lost: then a loss is only unsure.
+    truncated = source_total > len(source) or result_total > len(result)
+
     def total(pages: list[HyperWordPage], name: str) -> float:
         return sum(getattr(page, name) for page in pages)
 
-    # A share of one page; summed over pages so a design repeated on every page weighs more than once.
-    pictures, kept_pictures = total(source, "pictures"), total(result, "pictures")
-    if pictures >= 0.003:
-        if kept_pictures < pictures * 0.1:
+    def loss(name: str, minimum: float, lost: str, fewer: str | None) -> None:
+        # Summed over pages, so a design repeated on every page weighs more than once. Only what is essentially gone
+        # is a fault: a shorter text on fewer pages keeps less of a band repeated on each page, but keeps it.
+        had, kept = total(source, name), total(result, name)
+        if had < minimum:
+            return
+        if kept < had * GONE:
             found.append(
-                _finding(
-                    "fault",
-                    "page_pictures_lost",
-                    "The pictures of the original (such as a logo) are not on any page.",
-                    value="pictures",
-                )
+                _finding("unsure" if truncated else "fault", f"page_{name}_lost", lost, value=name)
             )
-        elif kept_pictures < pictures * 0.5:
-            found.append(
-                _finding(
-                    "unsure",
-                    "page_pictures_fewer",
-                    "Less than half of the original's picture area is on the pages.",
-                    value="pictures",
-                )
-            )
-    colour, kept_colour = total(source, "colour"), total(result, "colour")
-    if colour >= 0.002 and kept_colour < colour * 0.1:
-        found.append(
-            _finding(
-                "fault",
-                "page_colour_lost",
-                "The colours of the original are gone: the pages show almost no colour.",
-                value="colour",
-            )
-        )
-    fills, kept_fills = total(source, "fills"), total(result, "fills")
-    if fills >= 0.01:
-        if kept_fills < fills * 0.2:
-            found.append(
-                _finding(
-                    "fault",
-                    "page_fills_lost",
-                    "The filled or coloured areas of the original (such as bands or shading) are gone.",
-                    value="fills",
-                )
-            )
-        elif kept_fills < fills * 0.5:
-            found.append(
-                _finding(
-                    "unsure",
-                    "page_fills_fewer",
-                    "Less than half of the original's filled or coloured areas are on the pages.",
-                    value="fills",
-                )
-            )
+        elif fewer and kept < had * 0.5:
+            found.append(_finding("unsure", f"page_{name}_fewer", fewer, value=name))
+
+    loss(
+        "pictures",
+        0.003,
+        "The pictures of the original (such as a logo) are not on any page.",
+        "Less than half of the original's picture area is on the pages.",
+    )
+    # Coloured text shrinks with shorter text, so only colour that is gone counts.
+    loss(
+        "colour",
+        0.002,
+        "The colours of the original are gone: the pages show almost no colour.",
+        None,
+    )
+    loss(
+        "fills",
+        0.01,
+        "The filled or coloured areas of the original (such as bands or shading) are gone.",
+        "Less than half of the original's filled or coloured areas are on the pages.",
+    )
     if any(page.border for page in source) and not any(page.border for page in result):
+        # A table or frame that grew shorter is not a lost border: some long lines along the sides are left.
+        gone = max(page.reach for page in result) < NO_LINE and not truncated
         found.append(
             _finding(
-                "fault",
-                "page_border_lost",
-                "The page border of the original is gone.",
+                "fault" if gone else "unsure",
+                "page_border_lost" if gone else "page_border_changed",
+                "The page border of the original is gone."
+                if gone
+                else "The lines along the sides of the pages are shorter than the original's page border.",
                 value="border",
             )
         )
@@ -407,9 +420,16 @@ def hyper_word_pages(candidate: Path, source: Path, *, timeout: float = TIMEOUT_
                             attempts=attempts,
                         )
                     pdfs.append(_render(document, root / name, backend, left))
+                deadline = started + timeout
                 (source_pages, source_total), (result_pages, result_total) = (
-                    hyper_word_pdf_pages(pdf) for pdf in pdfs
+                    hyper_word_pdf_pages(pdf, deadline=deadline) for pdf in pdfs
                 )
+        except _OutOfTime:
+            return _not_checked(
+                "timeout",
+                "There was no time left to look at the pages, so they were not looked at.",
+                attempts=attempts,
+            )
         except Exception as error:  # noqa: BLE001 - a renderer that fails hands over to the next one
             message = (
                 error.message

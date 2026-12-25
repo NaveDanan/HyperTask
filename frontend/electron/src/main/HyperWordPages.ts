@@ -108,6 +108,13 @@ const PAGE_FAULTS: Record<string, (page: string) => string> = {
   page_text_off: page => `Text on page ${page} is placed off the page, where nobody can read it.`,
 };
 
+const LOSSES = new Set(['page_pictures_lost', 'page_colour_lost', 'page_fills_lost', 'page_border_lost']);
+
+/** The page faults of a draft's receipt that a later edit of the draft keeps: pictures, colours, fills or border lost. */
+export function hyperWordPageLosses(receipt: HyperWordReviewReceipt | undefined): HyperWordReviewFinding[] {
+  return (receipt?.findings ?? []).filter(finding => finding.level === 'fault' && LOSSES.has(finding.code));
+}
+
 /** A page fault in HyperTask's own English words (the renderer words the same codes in the owner's language). */
 export function hyperWordPageFaultText(fault: { code: string; value?: string }): string {
   return PAGE_FAULTS[fault.code]?.(fault.value ?? '?') ?? 'Its pages differ from the original\'s in a way a reader would see.';

@@ -289,3 +289,67 @@ def test_the_command_answers_in_json(tmp_path, monkeypatch, capsys):
     )
     assert code == 0
     assert json.loads(capsys.readouterr().out)["reason"] == "no_renderer"
+
+
+def _plain(path: Path, pages_text: list[list[str]], *, table_height: float | None = None) -> Path:
+    """A letter without design: each page its lines; `table_height` draws a table frame that tall on page 1."""
+    width, height = letter
+    canvas = Canvas(str(path), pagesize=letter)
+    for number, lines in enumerate(pages_text, 1):
+        if table_height and number == 1:
+            canvas.setLineWidth(1)
+            canvas.rect(60, height - 60 - table_height, width - 120, table_height, stroke=1, fill=0)
+            for row in range(1, 6):
+                canvas.line(
+                    60,
+                    height - 60 - row * table_height / 6,
+                    width - 60,
+                    height - 60 - row * table_height / 6,
+                )
+        canvas.setFont("Helvetica", 11)
+        for index, line in enumerate(lines):
+            canvas.drawString(80, height - 100 - index * 16, line)
+        canvas.showPage()
+    canvas.save()
+    return path
+
+
+def test_a_short_closing_carried_onto_its_own_page_is_not_blank(tmp_path):
+    source = _plain(tmp_path / "source.pdf", [ENGLISH * 3])
+    result = _plain(tmp_path / "result.pdf", [ENGLISH * 3, ["Best,"]])
+    assert _compare(source, result) == []
+
+
+def test_a_table_that_grew_shorter_is_not_a_lost_page_border(tmp_path):
+    source = _plain(tmp_path / "source.pdf", [ENGLISH], table_height=640)
+    result = _plain(tmp_path / "result.pdf", [ENGLISH], table_height=560)
+    assert hyper_word_pdf_pages(source)[0][0].border
+    assert [finding["level"] for finding in _compare(source, result)] == ["unsure"]
+
+
+def test_fewer_pages_with_the_same_design_are_not_a_fault(tmp_path):
+    source = _letter(tmp_path / "source.pdf", pages_count=11)
+    result = _letter(tmp_path / "result.pdf", lines=TRANSLATED)
+    assert {finding["level"] for finding in _compare(source, result)} <= {"unsure"}
+
+
+def test_a_loss_on_pages_past_those_measured_is_only_unsure(tmp_path):
+    (source,), _ = hyper_word_pdf_pages(_letter(tmp_path / "source.pdf"))
+    (result,), _ = hyper_word_pdf_pages(_letter(tmp_path / "result.pdf", design=False))
+    findings = hyper_word_compare_pages([source], [result], source_total=1, result_total=41)
+    assert {finding["level"] for finding in findings} == {"unsure"}
+    assert {finding["code"] for finding in findings} >= {"page_pictures_lost", "page_colour_lost"}
+
+
+def test_measuring_keeps_to_the_time_too(tmp_path, monkeypatch):
+    docx, original, _ = _renders(tmp_path, monkeypatch, ["microsoft-office"], {"microsoft-office"})
+    clock = iter(range(0, 1000, 40))  # each look at the clock is 40 seconds later
+
+    class Time:
+        @staticmethod
+        def monotonic():
+            return next(clock)
+
+    monkeypatch.setattr(pages, "time", Time)
+    report = hyper_word_pages(docx, original, timeout=90)
+    assert not report["checked"] and report["reason"] == "timeout"

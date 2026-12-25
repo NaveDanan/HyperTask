@@ -717,7 +717,7 @@ describe('hyperBotArtifactTools live end-to-end with vendored artifact-runtime',
       { type: 'paragraph', text: 'Dear RECIPIENT NAME,' },
       { type: 'paragraph', text: 'Phone: 04-0000000' },
     ] } }, signal, null, options);
-    type Edited = { file: { name: string; digest?: string }; review: { status: string; sha256: string; checks: Record<string, string>; findings: { level: string; code: string; value?: string }[] } };
+    type Edited = { file: { name: string; digest?: string }; review: { status: string; sha256: string; checks: Record<string, string>; findings: { level: string; code: string; value?: string }[]; pages?: { looked: boolean } } };
     const replace = async (outputName: string, replacements: Record<string, string>) => await edit!.run(
       { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName, replacements, destination: 'bot' }, signal, null, options) as Edited;
 

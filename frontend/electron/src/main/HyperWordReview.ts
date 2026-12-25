@@ -99,7 +99,7 @@ function fileStep(receipt: Omit<HyperWordReviewReceipt, 'nextStep'>): string {
     return 'The file was saved and is marked for the owner\'s review because of the faults listed. Correct them once with an exact replace on the saved file under a new name; never rewrite the whole file for them. Do not say the file is correct.';
   }
   if (receipt.counts.unsure) {
-    return 'The file was saved and is marked for the owner\'s review. Tell the owner which lines to look at; do not edit the file again for these items.';
+    return 'The file was saved and is marked for the owner\'s review. Tell the owner which lines or pages to look at; do not edit the file again for these items.';
   }
   return 'The file reads cleanly. This checks how it is written, not its wording or meaning.';
 }

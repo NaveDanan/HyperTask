@@ -42,6 +42,7 @@ import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft
 import { HYPER_BOT_EDIT_PLACEHOLDER, HYPER_BOT_LEAVE_THE_REST as LEAVE_THE_REST, hyperBotIsWordName, hyperBotLineLanguage, hyperBotLinePage, hyperBotNamedFiles, hyperBotNamedOnly, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine, type HyperBotWordIntent } from './HyperBotWordIntent';
 import { hyperWordCopiesText, hyperWordDesign, hyperWordDesignFindings, hyperWordDesignLost, hyperWordTextLines, type HyperWordDesignItem } from './HyperWordDesign';
 import { HYPER_WORD_NOT_DONE_IDS, hyperWordReviewEased, hyperWordReviewWith, type HyperWordReviewFinding, type HyperWordReviewReceipt } from './HyperWordReview';
+import { hyperWordPageLosses } from './HyperWordPages';
 import { hyperBotFileChecks, hyperBotFileCheckText } from './HyperBotFileChecks';
 import { HyperBotBrain, hyperBotBrainPrivate } from './HyperBotBrain';
 import { SettingsError } from './settings-error';
@@ -2701,6 +2702,8 @@ export class HyperBotsRuntime {
           findings.push(...(this.draftReceipt(run, input)?.findings ?? [])
             .filter(finding => finding.level === 'fault' && finding.code !== 'design_missing' && finding.code !== 'untranslated'));
         }
+        // An edit's pages are compared with its input: what a draft's pages already lost stays lost in a text edit of it.
+        if (input && !input.upload && (args.action === 'replace' || args.action === 'rewrite')) findings.push(...hyperWordPageLosses(this.draftReceipt(run, input)));
       } else if (merge) {
         // A merge: compared with the attached files (or drafts of them) among its inputs, the closest one counting.
         for (const name of args.inputNames as unknown[]) {
