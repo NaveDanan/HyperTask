@@ -833,6 +833,11 @@
 [data-hyper-bot] .hb-file-name-link:hover bdi { text-decoration: underline; text-underline-offset: 2px; }
 [data-hyper-bot] .hb-cot-row__file-link { display: inline-flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 [data-hyper-bot] .hb-cot-row__file-link:hover, [data-hyper-bot] .hb-cot-row__file-link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+/* A file a reply names (inline code or a relative link) that opens in the preview panel. */
+[data-hyper-bot] .hb-reply-file-link { display: inline-flex; align-items: center; gap: 4px; max-inline-size: 100%; margin: 0 1px; padding: 1px 6px; border: 1px solid var(--hb-border-tertiary); border-radius: 6px; background: var(--hb-bg-tertiary); color: var(--hb-ink); font: inherit; font-size: .95em; line-height: 1.35; vertical-align: baseline; cursor: pointer; overflow-wrap: anywhere; text-align: start; }
+[data-hyper-bot] .hb-reply-file-link:hover { background: var(--hb-bg-hover); }
+[data-hyper-bot] .hb-reply-file-link:hover bdi, [data-hyper-bot] .hb-reply-file-link:focus-visible bdi { text-decoration: underline; text-underline-offset: 2px; }
+[data-hyper-bot] .hb-reply-file-link__icon { flex: none; }
 /* The maximised preview covers the chat, which keeps its place and scroll position. */
 [data-hyper-bot].is-preview-maximized .chat { flex: 0 0 0; width: 0; min-width: 0; overflow: hidden; }
 [data-hyper-bot] .hb-file-action-btn { height: 24px; padding-inline: 7px; font-size: calc(.75rem * var(--text-scale, 1)); color: var(--hb-text-secondary); border-radius: 6px; }

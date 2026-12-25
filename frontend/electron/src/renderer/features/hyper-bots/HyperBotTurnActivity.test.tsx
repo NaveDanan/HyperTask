@@ -365,7 +365,8 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     expect(container.querySelector('.hb-cot-thought__text')?.textContent).toContain('inspect notes.md');
     const rows = [...container.querySelectorAll('.hb-cot-row')];
     expect(rows).toHaveLength(2);
-    expect(container.querySelector('.hb-cot-row__range')?.textContent).toBe('#L1-41');
+    // Read offsets count characters, not lines (counted from 1 in the label).
+    expect(container.querySelector('.hb-cot-row__range')?.textContent).toBe('characters \u20662\u201341\u2069');
     // Edited rows render the Antigravity eye icon without a redundant trailing chevron.
     expect(rows[1]!.querySelector('.hb-cot-row__eye')).not.toBeNull();
     expect(rows[1]!.querySelector('.hb-cot-row__chevron')).toBeNull();

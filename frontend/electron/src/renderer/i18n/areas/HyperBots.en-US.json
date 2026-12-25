@@ -1366,6 +1366,7 @@
       "activityRegion": "Agent reasoning and steps",
       "togglePlan": "Toggle working plan",
       "toggleDiff": "Toggle details",
+      "charRange": "characters {range}",
       "group": {
         "explore": "Explored files",
         "exploring": "Exploring files…",

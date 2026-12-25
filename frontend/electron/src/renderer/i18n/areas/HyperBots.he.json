@@ -1384,6 +1384,7 @@
       "activityRegion": "שרשרת חשיבה ופעולות של הבוט",
       "togglePlan": "הצגה או הסתרה של תוכנית העבודה",
       "toggleDiff": "הצגה או הסתרה של פרטים",
+      "charRange": "תווים {range}",
       "group": {
         "explore": "חקר קבצים",
         "exploring": "חוקר קבצים…",

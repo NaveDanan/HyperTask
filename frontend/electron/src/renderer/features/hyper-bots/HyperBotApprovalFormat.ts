@@ -443,7 +443,11 @@ export function hyperBotFormatToolRow(
     const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
     const offset = typeof args?.offset === 'number' ? args.offset : undefined;
     const limit = typeof args?.limit === 'number' ? args.limit : undefined;
-    const range = offset !== undefined && offset > 0 && limit ? `#L${offset}-${offset + limit}` : undefined;
+    // Offsets and limits count UTF-16 characters, not lines (main/HyperBotFileTools.ts), so the range says characters,
+    // counted from 1. The numbers are isolated so they keep their order in a right-to-left row.
+    const range = offset !== undefined && offset > 0 && limit
+      ? translate('hyperBots.cot.charRange', { namedArgs: { range: `\u2066${offset + 1}\u2013${offset + limit}\u2069` } })
+      : undefined;
     return {
       category: 'explore',
       verb: translate('hyperBots.cot.verb.analyzed'),
