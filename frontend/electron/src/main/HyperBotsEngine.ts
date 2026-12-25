@@ -190,10 +190,11 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
       window: selection?.contextWindow ?? hyperKnownModelLimits(input.model).contextWindow, output: selection?.maxOutputTokens ?? hyperKnownModelLimits(input.model).maxOutputTokens };
     if (sample) this.caps.set(route, caps);
     const downgraded = new Set<string>();
-    // OpenRouter models reason unless told not to, which can spend a whole answer budget: a call without reasoning says so.
+    // OpenRouter models reason unless told not to, which can spend a whole answer budget. Turning it off also changes how a
+    // model plans, so it is sent only when the call asks for it (reasoningOff).
     const openRouter = /^https:\/\/(?:[^/]+\.)?openrouter\.ai(?:[:/]|$)/i.test(ep.baseUrl);
     for (;;) {
-    const reasoningOff = Boolean(sample && !sample.reasoning && openRouter && !caps.noReasoningOff);
+    const reasoningOff = Boolean(sample?.reasoningOff && !sample.reasoning && openRouter && !caps.noReasoningOff);
     const activeStream = Boolean(emit || (sampleStream && !caps.noStream));
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: activeStream ? 'text/event-stream' : 'application/json' };
     if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;

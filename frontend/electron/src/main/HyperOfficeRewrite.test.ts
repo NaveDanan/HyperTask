@@ -857,7 +857,8 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   t6:'Just reply to this letter and we will save a place for you and anyone you would like to bring.'};
  const paraphrase='This is where your letter body goes. To change a detail, select the text and type it in.';
  type Complete=(system:string,user:string,signal:AbortSignal,options?:{plan?:boolean})=>Promise<string>;
- const run=async(request:string,plan:unknown,stubborn:boolean|'exact',blocks=source,cut:{draft?:string;review?:string}={})=>{
+ const run=async(request:string,plan:unknown,stubborn:boolean|'exact',blocks=source,cut:{draft?:string;review?:string;layout?:Array<Record<string,unknown>>}={})=>{
+  let checks=0;
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-body-'));
   const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
   const written:Array<Record<string,unknown>>=[];
@@ -880,7 +881,8 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
     let data:Record<string,unknown>={ok:true};
     if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks};
     if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
-    if(args[1]==='check-layout')data={ok:true,issues:[]};
+    // The scripted layout check reports cut.layout on its first run only.
+    if(args[1]==='check-layout'){const issues=checks++===0?cut.layout ?? []:[];data={ok:!issues.length,issues};}
     return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
    });
    const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
@@ -955,13 +957,14 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  const thank='Use my saved letter for Ada Moss and thank her for coming to the spring dinner.';
  // Recorded 2026-12-25: a free model spent its whole answer reasoning over all four letter paragraphs at once and was
  // cut off, so the Hebrew template produced no file at all.
- it('drafts and reviews each letter-body paragraph in its own call, without reasoning, told which part it is',async()=>{
+ it('drafts and reviews each letter-body paragraph in its own call, told which part it is',async()=>{
   const {result,written,complete}=await run(request,{targets:['t4'],literals:[]},false);
   expect(result.error).toBeUndefined();
   expect(written.slice(0,3).map(call=>(call.blocks as Array<{id:string;letterBodyPart?:string}>).map(block=>[block.id,block.letterBodyPart]))).toEqual([[['t4','1 of 3']],[['t5','2 of 3']],[['t6','3 of 3']]]);
   const writing=complete.mock.calls.filter(([system])=>system.includes('Write fresh text')||system.includes('Review Office'));
   expect(writing.length).toBeGreaterThan(0);
-  for(const call of writing) expect(call[3]).toEqual({plan:true,keepOnCutOff:true});
+  // Today's request otherwise: reasoning off changes how a model writes and plans.
+  for(const call of writing) expect(call[3]).toEqual({keepOnCutOff:true});
  });
  it('keeps the sample of a paragraph whose draft was cut off and names it, instead of throwing the rewrite away',async()=>{
   const {result,line,written}=await run(request,{targets:['t4'],literals:[]},false,source,{draft:'t5',review:'t6'});
@@ -973,6 +976,20 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(result.sample_text_left).toEqual([{id:'t5',text:S2},{id:'t13',text:S2}]);
   // The cut-off paragraph is not drafted again.
   expect(written.filter(call=>(call.blocks as Array<{id:string}>).some(block=>block.id==='t5'))).toHaveLength(1);
+ });
+ it('accepts a letter paragraph that takes fewer lines than its sample, and still fits one that takes more',async()=>{
+  const fit=(id:string,source_lines:number,generated_lines:number)=>({type:'text_fit',id,source_lines,generated_lines,characters:90,suggested_characters:200});
+  const shorter=await run(request,{targets:['t4'],literals:[]},false,source,{layout:[fit('t5',3,1),fit('t13',3,1)]});
+  expect(shorter.result.error).toBeUndefined();
+  expect(shorter.result.layout_corrections).toBe(0);
+  expect(shorter.line('t5')).toBe(message.t5);
+  const longer=await run(request,{targets:['t4'],literals:[]},false,source,{layout:[fit('t5',1,3)]});
+  expect(longer.result.error).toBeUndefined();
+  expect(longer.result.layout_corrections).toBe(1);
+  // Standing text that got shorter is still fitted.
+  const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','Warm regards,','Ben Hale']);
+  const standing=await run(thank,{targets:['t3'],literals:[]},false,finished,{layout:[fit('t3',3,1)]});
+  expect(standing.result.layout_corrections).toBe(1);
  });
  it('still ends the rewrite on a cut-off of any other call',async()=>{
   const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','Warm regards,','Ben Hale']);

@@ -3435,6 +3435,8 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       await runtime.idle();
       // A cut-off answer is asked once more without reasoning (the planning call never had it); a second cut-off ends it.
       expect(rewrites.map(input => input.reasoning)).toEqual(finish === 'length' ? [false, false] : [false]);
+      // Only the second try of a cut-off answer turns the provider's own reasoning off.
+      expect(rewrites.map(input => input.reasoningOff)).toEqual(finish === 'length' ? [undefined, true] : [undefined]);
       expect((thrown as { cutOff?: boolean }).cutOff).toBe(finish === 'length' ? true : undefined);
       const [approval] = store.listApprovals();
       expect(approval!.error).toMatch(/^The model endpoint failed during the managed Office rewrite, so no file was published\. /);

@@ -740,9 +740,8 @@ export async function hyperRewriteOffice(input: {
   const generate = async (blocks: HyperOfficeBlock[], feedback: unknown = '', attempts = 7) => {
     let pending = blocks;
     let errors: unknown = feedback;
-    // A letter paragraph is written without reasoning, which can use up the whole answer; a cut-off answer keeps its sample.
-    const call = (list: HyperOfficeBlock[]): HyperOfficeCallOptions | undefined => list.some(b => b.letterBody)
-      ? { plan: true, ...(list.every(b => b.letterBody) && { keepOnCutOff: true }) } : undefined;
+    // A cut-off answer for a letter paragraph keeps its sample instead of ending the rewrite.
+    const call = (list: HyperOfficeBlock[]): HyperOfficeCallOptions | undefined => list.length && list.every(b => b.letterBody) ? { keepOnCutOff: true } : undefined;
     for (let attempt=0; attempt<attempts && pending.length; attempt++) {
       let answer: unknown;
       const options = call(pending);
@@ -833,6 +832,10 @@ export async function hyperRewriteOffice(input: {
     fs.writeFileSync(planPath,JSON.stringify(plan),{mode:0o600});
     await cli([format,'apply-blocks','--input',source,'--plan',planPath,'--out',output]);
     layout=await cli<HyperLayout>([format,'check-layout','--input',source,'--candidate',output,'--plan',planPath,'--outdir',path.join(directory,'managed-layout')]);
+    // The owner's message in a letter paragraph may take fewer lines than the template's long sample: that is not a fault.
+    const shorter = layout.issues.filter(issue => issue.type==='text_fit' && typeof issue.id==='string' && letterBody.has(issue.id)
+      && typeof issue.generated_lines==='number' && typeof issue.source_lines==='number' && issue.generated_lines<issue.source_lines);
+    if (shorter.length) { const issues = layout.issues.filter(issue => !shorter.includes(issue)); layout = { ...layout, ok: !issues.length, issues }; }
     if (layout.ok) break;
     if (layout.issues.some(issue => ['structure','content','render'].includes(issue.type))) throw new Error(`The copy failed its immutable content/structure contract or could not be opened like the original: ${JSON.stringify(layout.issues)}. No output was published.`);
     const repair = new Map<string,HyperOfficeBlock>();
