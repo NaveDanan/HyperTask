@@ -113,7 +113,8 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   const kind = hyperFilePreviewKind({ name });
   const delimiter = hyperFilePreviewDelimiter({ name });
   const renderedMode = kind === 'markdown' ? 'markdown' : hyperFilePreviewIsHtml(name) ? 'html' : delimiter ? 'table' : null;
-  const rendered = tab.rendered ?? true;
+  // A restored HTML tab waits in source view: its page runs only once the owner opens the file or shows it.
+  const rendered = renderedMode === 'html' && tab.restored ? false : tab.rendered ?? true;
   const defaultWrap = useAppearancePref(prefs => prefs.wordWrap);
   const wrap = tab.wrap ?? defaultWrap;
   const [retry, setRetry] = useState(0);

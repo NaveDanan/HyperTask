@@ -24,14 +24,20 @@ export default function HyperFilePreviewHtml({ data, name }: { readonly data: Ui
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    let live = true;
-    const open = window.hypertask?.hyperApps?.openHtmlPreview;
-    if (!open) { setPage({ data, failed: true }); return; }
-    void open({ html }).then(
-      result => { if (live) setPage(result.ok ? { data, url: result.value.url } : { data, failed: true }); },
+    let live = true, opened: string | undefined;
+    const api = window.hypertask?.hyperApps;
+    // Main ends the page's process if it is still running after the frame is gone (a page stuck in a loop).
+    const close = (url: string) => { void api?.closeHtmlPreview?.({ url }).catch(() => undefined); };
+    if (!api?.openHtmlPreview) { setPage({ data, failed: true }); return; }
+    void api.openHtmlPreview({ html }).then(
+      result => {
+        if (result.ok && !live) { close(result.value.url); return; }
+        if (result.ok) opened = result.value.url;
+        if (live) setPage(result.ok ? { data, url: result.value.url } : { data, failed: true });
+      },
       () => { if (live) setPage({ data, failed: true }); },
     );
-    return () => { live = false; };
+    return () => { live = false; if (opened) close(opened); };
   }, [data, html, retry]);
 
   const current = page?.data === data ? page : null;

@@ -1,10 +1,10 @@
-import { ipcMain, protocol, type WebContents } from 'electron';
+import { app, ipcMain, protocol, webContents, webFrameMain, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT, hyperParseAppCode } from '@shared/HyperAppCode';
 import { hyperAppNonce, hyperAppSandboxDocument, hyperAppSandboxHeaders } from '@shared/HyperAppSandbox';
-import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_ORIGIN, hyperHtmlPreviewDocument, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
+import { HYPER_HTML_PREVIEW_LIMIT, hyperHtmlPreviewDocument, hyperHtmlPreviewHeaders, hyperHtmlPreviewKey, hyperHtmlPreviewUrl } from '@shared/HyperHtmlPreview';
 import { hyperTheatreDocument } from './HyperTheatreDocument';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
 import { toIpcResult } from './settings-error';
@@ -23,18 +23,20 @@ export function registerHyperAppScheme() {
  * execute app scripts. Source documents are memory-only and bound to their owner.
  * Every response repeats the document CSP as a header and sends `Connection-Allowlist: ()`,
  * which stops WebRTC (connect-src does not); no other page gets that header.
- * `hyper-app://preview/<key>` serves the Hyper-Bot preview's HTML files the same way (see shared/HyperHtmlPreview). */
-export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry) {
+ * `hyper-app://preview-<key>/` serves the Hyper-Bot preview's HTML files the same way (see shared/HyperHtmlPreview). */
+export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry, processes: HyperPreviewProcesses = HYPER_PREVIEW_PROCESSES) {
   const pages = new Map<string, { html: string; owner: number; nonce: string }>();
   const previews = new Map<string, { html: string; owner: number }>();
+  // The OS process each preview page was shown in, kept after the page is closed until that process is checked.
+  const shownIn = new Map<string, { owner: number; pid: number }>();
   const guarded = new WeakSet<object>();
   // A frame may only load a page this host is serving to its own window; links, redirects and refreshes to anywhere else stop.
   const served = (raw: string, owner: number) => {
     let url: URL;
     try { url = new URL(raw); } catch { return false; }
     if (url.protocol !== 'hyper-app:') return false;
-    const key = url.pathname.slice(1);
-    const page = url.hostname === 'sandbox' ? pages.get(key) : url.hostname === 'preview' ? previews.get(key) : undefined;
+    const preview = hyperHtmlPreviewKey(raw);
+    const page = preview ? previews.get(preview) : url.hostname === 'sandbox' ? pages.get(url.pathname.slice(1)) : undefined;
     return page?.owner === owner;
   };
   const guard = (sender: WebContents) => {
@@ -44,16 +46,25 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
     const clean = () => {
       for (const [id, page] of pages) if (page.owner === owner) pages.delete(id);
       for (const [id, page] of previews) if (page.owner === owner) previews.delete(id);
+      for (const [id, page] of shownIn) if (page.owner === owner) shownIn.delete(id);
     };
     sender.once('destroyed', clean); sender.on('did-navigate', clean);
     sender.on('will-frame-navigate', navigation => {
       if (!navigation.isMainFrame && !served(navigation.url, owner)) navigation.preventDefault();
     });
+    // Fires when a frame commits, before its scripts run, so a page that loops at once is still recorded.
+    sender.on('did-frame-navigate', (_event, url, _code, _status, isMainFrame, frameProcessId, frameRoutingId) => {
+      const key = isMainFrame ? null : hyperHtmlPreviewKey(url);
+      if (!key || previews.get(key)?.owner !== owner) return;
+      const pid = processes.framePid(frameProcessId, frameRoutingId);
+      if (pid !== undefined) shownIn.set(key, { owner, pid });
+    });
   };
   protocol.handle('hyper-app', request => {
     const url = new URL(request.url);
-    if (url.hostname === 'preview') {
-      const page = previews.get(url.pathname.slice(1));
+    if (url.hostname.startsWith('preview-')) {
+      const key = hyperHtmlPreviewKey(request.url);
+      const page = key ? previews.get(key) : undefined;
       return new Response(page?.html ?? '', { status: page ? 200 : 404, headers: hyperHtmlPreviewHeaders() });
     }
     const page = url.hostname === 'sandbox' ? pages.get(url.pathname.slice(1)) : undefined;
@@ -89,6 +100,65 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
     const own = [...previews.entries()].filter(([, page]) => page.owner === owner);
     for (const [id] of own.slice(0, Math.max(0, own.length - 3))) previews.delete(id);
     previews.set(key, { html: hyperHtmlPreviewDocument(html), owner });
-    return { url: HYPER_HTML_PREVIEW_ORIGIN + key };
+    return { url: hyperHtmlPreviewUrl(key) };
   }));
+  const closeSchema = z.strictObject({ url: z.string().max(200) });
+  // The panel closed or replaced a page. Its process normally exits once the frame is gone; one still running a
+  // moment later is not answering (a loop, say), and main ends it so it cannot hold anything up.
+  ipcMain.handle(HyperAppsChannel.closeHtmlPreview, (event, raw) => toIpcResult(async () => {
+    if (!trusted.isTrustedSender(event)) throw new Error('Untrusted window.');
+    const key = hyperHtmlPreviewKey(closeSchema.parse(raw).url);
+    const mine = (page?: { owner: number }) => page?.owner === event.sender.id;
+    if (!key || !(mine(previews.get(key)) || mine(shownIn.get(key)))) return false;
+    previews.delete(key);
+    const shown = shownIn.get(key);
+    if (!shown) return false;
+    shownIn.delete(key);
+    const sender = event.sender;
+    setTimeout(() => {
+      if (sender.isDestroyed?.()) return;
+      hyperEndStrayPreviewProcess(shown.pid, sender.getOSProcessId(), processes);
+    }, processes.graceMs);
+    return true;
+  }));
+}
+
+/** What main needs to find and end a preview page's process; replaced in tests. */
+export interface HyperPreviewProcesses {
+  readonly graceMs: number;
+  /** The OS process id of a frame, from the ids its navigation event carries. */
+  framePid(frameProcessId: number, frameRoutingId: number): number | undefined;
+  /** OS process ids that still show a frame in any window. */
+  framePids(): Set<number>;
+  /** OS process ids of this app's renderer processes. */
+  rendererPids(): Set<number>;
+  kill(pid: number): void;
+}
+
+const HYPER_PREVIEW_PROCESSES: HyperPreviewProcesses = {
+  graceMs: 2500,
+  framePid: (processId, routingId) => { try { return webFrameMain.fromId(processId, routingId)?.osProcessId; } catch { return undefined; } },
+  framePids() {
+    const pids = new Set<number>();
+    for (const contents of webContents.getAllWebContents()) {
+      try {
+        if (contents.isDestroyed()) continue;
+        pids.add(contents.getOSProcessId());
+        for (const frame of contents.mainFrame.framesInSubtree) pids.add(frame.osProcessId);
+      } catch { /* a window closing meanwhile shows nothing */ }
+    }
+    return pids;
+  },
+  rendererPids: () => new Set(app.getAppMetrics().filter(metric => metric.type === 'Tab').map(metric => metric.pid)),
+  kill: pid => { process.kill(pid); },
+};
+
+/**
+ * Ends the process a closed preview page ran in, when it is still running and shows no frame anywhere. Never the app
+ * window's own process, never main, never a process that is not one of this app's renderers. True when it was ended.
+ */
+export function hyperEndStrayPreviewProcess(pid: number, appPid: number, processes: Pick<HyperPreviewProcesses, 'framePids' | 'rendererPids' | 'kill'>) {
+  if (!(pid > 0) || pid === appPid || pid === process.pid) return false;
+  if (!processes.rendererPids().has(pid) || processes.framePids().has(pid)) return false;
+  try { processes.kill(pid); return true; } catch { return false; }
 }

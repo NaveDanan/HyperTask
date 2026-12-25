@@ -5,7 +5,7 @@ import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
 import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_LINK_GUARD, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
-import { registerHyperAppSandboxHost, registerHyperAppScheme } from './HyperAppSandboxHost';
+import { hyperEndStrayPreviewProcess, registerHyperAppSandboxHost, registerHyperAppScheme, type HyperPreviewProcesses } from './HyperAppSandboxHost';
 const calls = vi.hoisted(() => ({ handlers: new Map<string, (event: any, raw: unknown) => Promise<any>>(),
   protocol: undefined as undefined | ((request: Request) => Response), schemes: vi.fn() }));
 vi.mock('electron', () => ({
@@ -112,7 +112,8 @@ it('serves an HTML preview page as written plus the link guard, isolated by its 
   expect(await open(event, { html: 'x'.repeat(HYPER_HTML_PREVIEW_LIMIT + 1) })).toMatchObject({ ok: false });
   const result = await open(event, { html });
   expect(result).toMatchObject({ ok: true });
-  expect(result.value.url).toMatch(/^hyper-app:\/\/preview\/[0-9a-f-]{36}$/);
+  // One host per page, so each page runs in a process of its own.
+  expect(result.value.url).toMatch(/^hyper-app:\/\/preview-[0-9a-f-]{36}\/$/);
   const response = calls.protocol!(new Request(result.value.url));
   expect(response.status).toBe(200);
   expect(await response.text()).toBe('<!doctype html>' + HYPER_HTML_PREVIEW_LINK_GUARD + html.slice('<!doctype html>'.length));
@@ -123,7 +124,7 @@ it('serves an HTML preview page as written plus the link guard, isolated by its 
     expect(HYPER_HTML_PREVIEW_PAGE_CSP.split('; ')).toContain(directive);
   expect(HYPER_HTML_PREVIEW_PAGE_CSP).not.toMatch(/https?:|\*|'self'|allow-same-origin|allow-popups|allow-top-navigation|allow-forms|allow-downloads/);
   expect(response.headers.get('connection-allowlist')).toBe('()');
-  const missing = calls.protocol!(new Request('hyper-app://preview/missing'));
+  const missing = calls.protocol!(new Request('hyper-app://preview-missing/'));
   expect(missing.status).toBe(404);
   expect(Object.fromEntries(missing.headers)).toEqual(hyperHtmlPreviewHeaders());
 
@@ -134,7 +135,7 @@ it('serves an HTML preview page as written plus the link guard, isolated by its 
     return preventDefault.mock.calls.length === 0;
   };
   expect(navigate(sender, result.value.url)).toBe(true);
-  for (const url of ['https://example.invalid/', 'http://127.0.0.1:1/', 'file:///C:/Windows/win.ini', 'data:text/html,<p>x', 'hyper-app://preview/missing', 'hyper-app://preview/' + result.value.url.slice(-36) + '/x', 'about:blank', 'not a url'])
+  for (const url of ['https://example.invalid/', 'http://127.0.0.1:1/', 'file:///C:/Windows/win.ini', 'data:text/html,<p>x', 'hyper-app://preview-missing/', result.value.url + 'x', result.value.url.replace('preview-', 'preview/'), 'about:blank', 'not a url'])
     expect(navigate(sender, url), url).toBe(false);
   expect(navigate(sender, 'https://example.invalid/', true)).toBe(true);
   // Another window may not load this window's page, even knowing its address.
@@ -174,4 +175,59 @@ it('lets a window load its own app and preview pages, in either order, and never
   expect([bApp, bPreview].map(url => loads(b, url))).toEqual([true, true]);
   expect([bApp, bPreview].map(url => loads(a, url))).toEqual([false, false]);
   expect([aApp, aPreview].map(url => loads(b, url))).toEqual([false, false]);
+});
+
+it('ends a closed page\'s process only when it is still running, shows no frame and is not the app\'s', async () => {
+  vi.useFakeTimers();
+  try {
+    const killed: number[] = [];
+    const live = { frames: new Set<number>([100]), renderers: new Set<number>([100, 200, 300]) };
+    const processes: HyperPreviewProcesses = { graceMs: 1000, framePid: (processId, routingId) => processId * 100 + routingId,
+      framePids: () => live.frames, rendererPids: () => live.renderers, kill: pid => { killed.push(pid); } };
+    const sender = Object.assign(new EventEmitter(), { id: 30, getURL: () => 'file:///test/index.html', getOSProcessId: () => 100, isDestroyed: () => false });
+    const other = Object.assign(new EventEmitter(), { id: 31, getURL: () => 'file:///test/index.html', getOSProcessId: () => 101, isDestroyed: () => false });
+    const event = { sender }, otherEvent = { sender: other };
+    registerHyperAppSandboxHost({ isTrustedSender: current => current === event || current === otherEvent, broadcast: vi.fn(), webContents: () => [] }, processes);
+    const open = calls.handlers.get(HyperAppsChannel.openHtmlPreview)!, close = calls.handlers.get(HyperAppsChannel.closeHtmlPreview)!;
+    const shown = async (html: string, routing: number) => {
+      const { value: { url } } = await open(event, { html });
+      sender.emit('did-frame-navigate', {}, url, 200, 'OK', false, 2, routing);
+      return url as string;
+    };
+    // A page that is still running with no frame left: ended after the grace period, not before.
+    const looping = await shown('<script>for(;;){}</script>', 0);
+    expect(await close(otherEvent, { url: looping })).toMatchObject({ ok: true, value: false });
+    expect(await close({ sender: Object.assign(new EventEmitter(), { id: 99 }) }, { url: looping })).toMatchObject({ ok: false });
+    expect(await close(event, { url: looping })).toMatchObject({ ok: true, value: true });
+    expect(calls.protocol!(new Request(looping)).status).toBe(404);
+    vi.advanceTimersByTime(999);
+    expect(killed).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(killed).toEqual([200]);
+    // A page whose process already exited, or still shows a frame, is left alone.
+    const exited = await shown('<p>a</p>', 1);
+    const framed = await shown('<p>b</p>', 0);
+    live.renderers.delete(201);
+    live.frames.add(200);
+    await close(event, { url: exited });
+    await close(event, { url: framed });
+    vi.advanceTimersByTime(1000);
+    expect(killed).toEqual([200]);
+    // Only frames of preview pages are recorded, never the app's own frame or another host.
+    sender.emit('did-frame-navigate', {}, 'file:///test/index.html', 200, 'OK', true, 1, 0);
+    sender.emit('did-frame-navigate', {}, 'hyper-app://sandbox/x', 200, 'OK', false, 3, 0);
+    expect(await close(event, { url: 'hyper-app://sandbox/x' })).toMatchObject({ ok: true, value: false });
+  } finally { vi.useRealTimers(); }
+});
+
+it('never ends the app window\'s process, main, or a process that is not one of the app\'s renderers', () => {
+  const kill = vi.fn();
+  const processes = { framePids: () => new Set<number>(), rendererPids: () => new Set([7, 8, process.pid]), kill };
+  expect(hyperEndStrayPreviewProcess(7, 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(process.pid, 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(9, 7, processes)).toBe(false);
+  expect(hyperEndStrayPreviewProcess(0, 7, processes)).toBe(false);
+  expect(kill).not.toHaveBeenCalled();
+  expect(hyperEndStrayPreviewProcess(8, 7, processes)).toBe(true);
+  expect(kill).toHaveBeenCalledWith(8);
 });

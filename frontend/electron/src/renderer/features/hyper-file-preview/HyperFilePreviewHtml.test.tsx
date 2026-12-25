@@ -3,7 +3,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
-import { HYPER_HTML_PREVIEW_ORIGIN } from '@shared/HyperHtmlPreview';
+import { hyperHtmlPreviewUrl } from '@shared/HyperHtmlPreview';
 import { HyperFilePreviewPanel } from './HyperFilePreviewPanel';
 import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as A, type HyperFilePreviewPanelState } from './HyperFilePreviewStore';
 import { HYPER_FILE_PREVIEW_TEXT_BYTES, type HyperFilePreviewApi } from './HyperFilePreviewView';
@@ -34,13 +34,14 @@ function fakeApi(files: Record<string, string>): HyperFilePreviewApi {
 }
 function bridge(open: (input: { html: string }) => Promise<unknown>) {
   const openHtmlPreview = vi.fn(open);
-  Object.defineProperty(window, 'hypertask', { configurable: true, value: { hyperApps: { openHtmlPreview } } });
-  return openHtmlPreview;
+  const closeHtmlPreview = vi.fn(async (_input: { url: string }) => ({ ok: true, value: true }));
+  Object.defineProperty(window, 'hypertask', { configurable: true, value: { hyperApps: { openHtmlPreview, closeHtmlPreview } } });
+  return Object.assign(openHtmlPreview, { close: closeHtmlPreview });
 }
 
 let state: HyperFilePreviewPanelState = HYPER_FILE_PREVIEW_EMPTY;
-async function mount(names: string[], api: HyperFilePreviewApi) {
-  const initial = names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, { botId: 'scout', name }), HYPER_FILE_PREVIEW_EMPTY);
+async function mount(names: string[], api: HyperFilePreviewApi, prepare: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState = panel => panel) {
+  const initial = prepare(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, { botId: 'scout', name }), HYPER_FILE_PREVIEW_EMPTY));
   function Harness() {
     const [panel, setPanel] = useState(initial);
     state = panel;
@@ -64,11 +65,11 @@ it('treats .html and .htm files as HTML, and nothing else', () => {
 
 it('renders an HTML file as an isolated page by default, with a source toggle', async () => {
   const page = '<!doctype html><h1>Report</h1><script>document.title = "x"</script>';
-  const open = bridge(async () => ({ ok: true, value: { url: HYPER_HTML_PREVIEW_ORIGIN + 'k1' } }));
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('k1') } }));
   const root = await mount(['report.html'], fakeApi({ 'report.html': page }));
   expect(open).toHaveBeenCalledWith({ html: page });
   const frame = root.querySelector<HTMLIFrameElement>('iframe[data-hyper-html-preview]')!;
-  expect(frame.getAttribute('src')).toBe(HYPER_HTML_PREVIEW_ORIGIN + 'k1');
+  expect(frame.getAttribute('src')).toBe(hyperHtmlPreviewUrl('k1'));
   // Scripts only: no same origin, popups, top navigation, forms, downloads or modals.
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
   expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
@@ -90,7 +91,7 @@ it('renders an HTML file as an isolated page by default, with a source toggle', 
 
 it('renders the whole file, not the part the source view shows, and does not say it was cut', async () => {
   const page = '<p>' + 'a'.repeat(HYPER_FILE_PREVIEW_TEXT_BYTES) + '</p><p id="end">end</p>';
-  const open = bridge(async () => ({ ok: true, value: { url: HYPER_HTML_PREVIEW_ORIGIN + 'k2' } }));
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('k2') } }));
   const root = await mount(['big.htm'], fakeApi({ 'big.htm': page }));
   expect(open.mock.calls[0]![0].html).toBe(page);
   expect(root.textContent).not.toContain('Preview limited to the first 16 MB');
@@ -105,7 +106,7 @@ it('renders the whole file, not the part the source view shows, and does not say
 
 it('shows an error with Try again when the page cannot be opened, and no frame', async () => {
   let fail = true;
-  const open = bridge(async () => fail ? { ok: false, kind: 'state', message: 'x' } : { ok: true, value: { url: HYPER_HTML_PREVIEW_ORIGIN + 'k3' } });
+  const open = bridge(async () => fail ? { ok: false, kind: 'state', message: 'x' } : { ok: true, value: { url: hyperHtmlPreviewUrl('k3') } });
   const root = await mount(['a.html'], fakeApi({ 'a.html': '<p>A</p>' }));
   expect(root.textContent).toContain('Could not show this page.');
   expect(root.querySelector('iframe')).toBeNull();
@@ -113,5 +114,53 @@ it('shows an error with Try again when the page cannot be opened, and no frame',
   await act(async () => [...root.querySelectorAll('button')].find(button => button.textContent === 'Try again')!.click());
   await settle();
   expect(open).toHaveBeenCalledTimes(2);
-  expect(root.querySelector('iframe')?.getAttribute('src')).toBe(HYPER_HTML_PREVIEW_ORIGIN + 'k3');
+  expect(root.querySelector('iframe')?.getAttribute('src')).toBe(hyperHtmlPreviewUrl('k3'));
+});
+
+it('asks main to close the page when its tab closes or another file replaces it', async () => {
+  let n = 0;
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('c' + ++n) } }));
+  const root = await mount(['a.html', 'b.html'], fakeApi({ 'a.html': '<p>A</p>', 'b.html': '<p>B</p>' }));
+  expect(open.close).not.toHaveBeenCalled();
+  await act(async () => root.querySelectorAll<HTMLElement>('.hfp-tab__name')[0]!.click());
+  await settle();
+  expect(open.close).toHaveBeenCalledWith({ url: hyperHtmlPreviewUrl('c1') });
+  act(() => mounted!.root.unmount());
+  mounted!.container.remove(); mounted = null;
+  expect(open.close).toHaveBeenLastCalledWith({ url: hyperHtmlPreviewUrl('c2') });
+});
+
+it('shows a tab restored from storage as source, and runs its page only when the owner shows it', async () => {
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('r1') } }));
+  const restore = (panel: HyperFilePreviewPanelState) => ({ ...panel, tabs: panel.tabs.map(tab => ({ ...tab, rendered: true, restored: true })) });
+  const root = await mount(['flood.html'], fakeApi({ 'flood.html': '<script>for(;;)parent.postMessage(1,"*")</script>' }), restore);
+  expect(open).not.toHaveBeenCalled();
+  expect(root.querySelector('iframe')).toBeNull();
+  expect(root.querySelector('.hfp-source')?.textContent).toContain('postMessage');
+  await act(async () => byLabel(root, 'Show rendered page')!.click());
+  await settle();
+  expect(state.tabs[0]).toMatchObject({ rendered: true, restored: false });
+  expect(open).toHaveBeenCalledOnce();
+  expect(root.querySelector('iframe')?.getAttribute('src')).toBe(hyperHtmlPreviewUrl('r1'));
+});
+
+it('restores saved tabs as restored, never saves that, and drops it when the owner opens or shows the file', async () => {
+  localStorage.setItem('hypertask.hyperFilePreview.v1', JSON.stringify({ scout: { open: true, activeId: 'file:scout:::a.html', maximized: false,
+    tabs: [{ id: 'file:scout:::a.html', target: { botId: 'scout', name: 'a.html' }, revision: 3, rendered: true }, { id: 'file:scout:::b.html', target: { botId: 'scout', name: 'b.html' }, revision: 0 }] } }));
+  vi.resetModules();
+  const fresh = await import('./HyperFilePreviewStore');
+  const panel = fresh.useHyperFilePreviewStore.getState().panels.scout!;
+  expect(panel.tabs.map(tab => [tab.target.name, tab.restored, tab.revision])).toEqual([['a.html', true, 0], ['b.html', true, 0]]);
+  // Opening a file (card, list or reopen) or choosing a view is the owner's own step.
+  const opened = fresh.hyperFilePreviewActions.open(panel, { botId: 'scout', name: 'a.html' });
+  expect(opened.tabs[0]).toMatchObject({ revision: 1, rendered: true });
+  expect(opened.tabs[0]!.restored).toBeUndefined();
+  const browsed = fresh.hyperFilePreviewActions.browse(panel, { botId: 'scout', name: 'b.html' });
+  expect(browsed.tabs[1]!.restored).toBeUndefined();
+  expect(fresh.hyperFilePreviewActions.patchTab(panel, 'file:scout:::b.html', { rendered: true }).tabs[1]).toMatchObject({ rendered: true, restored: false });
+  expect(fresh.hyperFilePreviewActions.patchTab(panel, 'file:scout:::b.html', { wrap: true }).tabs[1]).toMatchObject({ restored: true });
+  fresh.useHyperFilePreviewStore.getState().update('scout', current => fresh.hyperFilePreviewActions.setMaximized(current, true));
+  const saved = JSON.parse(localStorage.getItem('hypertask.hyperFilePreview.v1')!);
+  expect(saved.scout.tabs.some((tab: object) => 'restored' in tab)).toBe(false);
+  localStorage.clear();
 });
