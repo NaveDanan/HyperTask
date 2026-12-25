@@ -11,9 +11,10 @@ import { hyperBotProjectName } from './HyperBotProjectFiles';
 
 /**
  * File names in bot replies open in the preview panel, as file paths in T3 Code replies do. A name counts only where a
- * message of the chat carried that file (the reply's own attachments first, then any message's): the record says which
- * folder it is in, and the file must still be listed there. The file opened is always the listed one, never a path
- * built from the reply's text, and nothing is inferred from a run's steps or guessed from other folders.
+ * message carried that file: the reply itself, else the nearest message before it that carried a file of that name the
+ * reply's bot can reach. The record says which folder it is in and which version, and the file must still be listed
+ * there. The file opened is always the listed one, never a path built from the reply's text, and nothing is inferred
+ * from a run's steps, from later messages or from other folders.
  */
 
 /**
@@ -24,16 +25,20 @@ export interface HyperBotReplyFolder { botId: string; botInstance?: string; proj
 export interface HyperBotReplyFileIndex { folders: readonly HyperBotReplyFolder[] }
 /** A file a message of the chat carried: its folder (a project, or a bot instance's folder) and its version. */
 export type HyperBotReplyFileRecord = Pick<HyperBotFileTarget, 'botId' | 'name' | 'projectId' | 'botInstance' | 'digest'>;
-/** The reply a name is looked up for: its bot and the instance that wrote it, its own files and the chat's files. */
-export interface HyperBotReplySource { botId: string; botInstance?: string; own?: readonly HyperBotReplyFileRecord[]; chat?: readonly HyperBotReplyFileRecord[] }
+/**
+ * The reply a name is looked up for: its bot and the instance that wrote it, its own files, and the files of each message
+ * before it, the nearest message first.
+ */
+export interface HyperBotReplySource { botId: string; botInstance?: string; own?: readonly HyperBotReplyFileRecord[]; earlier?: readonly (readonly HyperBotReplyFileRecord[])[] }
 
 /** At most this many of the chat's projects are listed, the most recently used first. */
-export const HYPER_BOT_REPLY_PROJECTS = 8;
+export const HYPER_BOT_REPLY_PROJECTS = 32;
 
 /**
  * The stored file names an inline code span or a link may name, the text as written first, or null. Only a bare name,
- * "./name" or "files/name" counts, with an optional line suffix (":12", "#L12-20") tried after the full name; folders,
- * absolute paths, ".." and links with a scheme never do.
+ * "./name" or "files/name" counts. Code may end in a line suffix (":12", "#L12-20"), tried after the full name; a link's
+ * suffix is its fragment, dropped before its name is decoded, so an encoded "#" stays part of the name. Folders,
+ * absolute paths, ".." and links with a scheme never count.
  */
 export function hyperBotReplyFileReference(text: string, kind: 'code' | 'link'): string[] | null {
   let value = text.trim();
@@ -43,16 +48,17 @@ export function hyperBotReplyFileReference(text: string, kind: 'code' | 'link'):
     value = value.replace(/[?#].*$/s, '');
     try { value = decodeURIComponent(value); } catch { return null; }
   }
-  const names = [value, value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '')]
+  const names = [value, ...kind === 'code' ? [value.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '')] : []]
     .flatMap(entry => entry.length <= 400 ? hyperBotWorkspaceFileName(entry) ?? [] : []);
   return names.length ? [...new Set(names)] : null;
 }
 
 /**
- * The listed file a reply names, or null. The reply's own files of that name decide first, then the files of that name
- * any message of the chat carried. Either way they must all be in one folder (two folders: which one is meant is
- * unknown), that folder must be the reply's bot instance's folder or a project, and the file must still be listed there.
- * Letter case is forgiven in the name written. A project file opens through the bot that listed it.
+ * The listed file a reply names, or null. The reply's own files of that name decide, else those of the nearest earlier
+ * message that carried one the reply's bot can reach (a project's, or its own instance's folder; other bots' folders
+ * are not its). The deciding files must all be in one folder (two: which one is meant is unknown), and the file must
+ * still be listed there; it opens as the version that message carried. Letter case is forgiven in the name written. A
+ * project file opens through the bot that listed it. Later messages never change what an earlier reply links.
  */
 export function hyperBotResolveReplyFile(index: HyperBotReplyFileIndex, reply: HyperBotReplySource, names: readonly string[]): HyperBotFileTarget | null {
   for (const name of names) {
@@ -67,19 +73,20 @@ const folderKey = (file: HyperBotReplyFileRecord) => file.projectId ? 'project:'
 /** undefined: no message carried the name, so a shorter form of it may still be found; null: none may be opened. */
 function resolveName(index: HyperBotReplyFileIndex, reply: HyperBotReplySource, name: string): HyperBotFileTarget | null | undefined {
   const lower = name.toLowerCase();
+  // A bot folder only of the reply's own bot, as the instance that wrote it (a bot made again under its id has another).
+  const reachable = (file: HyperBotReplyFileRecord) => !!file.projectId || (file.botId === reply.botId && !!file.botInstance && file.botInstance === reply.botInstance);
   const named = (files: readonly HyperBotReplyFileRecord[] | undefined) => (files ?? []).filter(file => file.name.toLowerCase() === lower);
   const own = named(reply.own);
-  const records = own.length ? own : named(reply.chat);
-  if (!records.length) return undefined;
-  if (new Set(records.map(folderKey)).size > 1 || new Set(records.map(file => file.name)).size > 1) return null;
+  // The reply's own files of the name decide even when none is reachable: what it handed over is what it means.
+  const records = own.length ? own.filter(reachable) : (reply.earlier ?? []).map(files => named(files).filter(reachable)).find(files => files.length);
+  if (!records) return undefined;
+  if (!records.length || new Set(records.map(folderKey)).size > 1 || new Set(records.map(file => file.name)).size > 1) return null;
   const file = records[0]!;
-  // A bot folder only of the reply's own bot, as the instance that wrote it (a bot made again under its id has another).
-  if (!file.projectId && (file.botId !== reply.botId || !file.botInstance || file.botInstance !== reply.botInstance)) return null;
   const folder = index.folders.find(entry => !entry.failed && (file.projectId ? entry.projectId === file.projectId
     : !entry.projectId && entry.botId === file.botId && entry.botInstance === file.botInstance));
   if (!folder?.names.includes(file.name)) return null;
   return {
-    botId: folder.botId, name: file.name, ...(own.length && { digest: file.digest }),
+    botId: folder.botId, name: file.name, ...(file.digest && { digest: file.digest }),
     ...(!folder.projectId && folder.botInstance && { botInstance: folder.botInstance }),
     ...(folder.projectId && { projectId: folder.projectId }), ...(folder.projectName && { projectName: folder.projectName }),
   };
@@ -103,7 +110,8 @@ export function hyperBotMessageFileRecords(message: Pick<HyperBotsMessage, 'auth
  */
 export function hyperBotReplyScopes(snapshot: Pick<HyperBotsSnapshot, 'messages' | 'settings' | 'roomId'>) {
   const configured = new Set(snapshot.settings.bots.map(bot => bot.id));
-  const records = snapshot.messages.flatMap(message => hyperBotMessageFileRecords(message));
+  const messages = snapshot.messages.map(message => ({ id: message.id, files: hyperBotMessageFileRecords(message) }));
+  const records = messages.flatMap(message => message.files);
   const bots = new Map<string, { botId: string; botInstance: string }>();
   for (const file of records) {
     if (!file.projectId && file.botInstance && configured.has(file.botId)) bots.set(folderKey(file), { botId: file.botId, botInstance: file.botInstance });
@@ -117,12 +125,12 @@ export function hyperBotReplyScopes(snapshot: Pick<HyperBotsSnapshot, 'messages'
   // Project folders belong to the account; any configured bot lists them, a member of the chat first.
   const members = snapshot.settings.rooms.find(room => room.id === snapshot.roomId)?.botIds ?? [];
   const lister = members.find(id => configured.has(id)) ?? snapshot.settings.bots[0]?.id;
-  return { records, bots: [...bots.values()], projectIds, names, lister };
+  return { messages, records, bots: [...bots.values()], projectIds, names, lister };
 }
 
 type HyperBotReplyFilesApi = Pick<HyperBotsApi, 'listFiles'> & Partial<Pick<HyperBotsApi, 'onEvent'>>;
-/** The listed folders, and the files the chat's messages carried. */
-export interface HyperBotReplyFiles { index: HyperBotReplyFileIndex; records: readonly HyperBotReplyFileRecord[] }
+/** The listed folders, and the files each message carried, by message id, in the chat's order. */
+export interface HyperBotReplyFiles { index: HyperBotReplyFileIndex; messages: readonly { id: string; files: readonly HyperBotReplyFileRecord[] }[] }
 
 /**
  * Lists the folders replies may name, and again after anything that may have changed a file (one listing at a time,
@@ -178,12 +186,12 @@ export function useHyperBotReplyFiles(api: HyperBotReplyFilesApi | undefined, sn
     const offFiles = hyperBotOnFilesChanged(refresh);
     return () => { alive = false; clearTimeout(timer); offEvents?.(); offFiles(); };
   }, [api, enabled, key, roomId]);
-  const recordsKey = JSON.stringify(scopes.records);
-  // records is summed up by recordsKey.
-  const records = useMemo(() => scopes.records, [recordsKey]);
+  const messagesKey = JSON.stringify(scopes.messages);
+  // messages is summed up by messagesKey.
+  const messages = useMemo(() => scopes.messages, [messagesKey]);
   const value = enabled && index?.roomId === roomId ? index.value : null;
   // A newer listing of the same room replaces the shown one when it arrives; until then the last one stays.
-  return useMemo(() => value && { index: value, records }, [value, records]);
+  return useMemo(() => value && { index: value, messages }, [value, messages]);
 }
 
 export const HyperBotReplyFilesContext = createContext<HyperBotReplyFiles | null>(null);
@@ -199,10 +207,10 @@ function HyperBotReplyFileLink({ target, label, onOpen }: { target: HyperBotFile
   </button>;
 }
 
-type HyperBotReplyMessage = Pick<HyperBotsMessage, 'author' | 'botInstance' | 'attachments' | 'artifacts'>;
+type HyperBotReplyMessage = Pick<HyperBotsMessage, 'id' | 'author' | 'botInstance' | 'attachments' | 'artifacts'>;
 /** What of a reply decides its file links: snapshots bring new copies of the same reply, which change nothing. */
 const replyKey = (message: HyperBotReplyMessage) =>
-  JSON.stringify([message.author.kind === 'bot' ? message.author.botId : null, replyInstance(message), hyperBotMessageFileRecords(message)]);
+  JSON.stringify([message.id, message.author.kind === 'bot' ? message.author.botId : null, replyInstance(message), hyperBotMessageFileRecords(message)]);
 
 /**
  * A bot's reply as Markdown, with the files it names opening in the preview panel. The lookup reaches the drawn code
@@ -213,12 +221,18 @@ export const HyperBotReplyMarkdown = memo(function HyperBotReplyMarkdown({ conte
   const open = useHyperBotPreview();
   const botId = message.author.kind === 'bot' ? message.author.botId : undefined;
   const sourceKey = replyKey(message);
-  const chat = files?.records;
-  // The source is summed up by sourceKey and chat.
+  // The files of the messages before this reply, the nearest first; a message after it changes nothing here.
+  const earlierKey = useMemo(() => {
+    const chat = files?.messages ?? [];
+    const at = chat.findIndex(entry => entry.id === message.id);
+    return JSON.stringify(chat.slice(0, Math.max(at, 0)).flatMap(entry => entry.files.length ? [entry.files] : []).reverse());
+  }, [files?.messages, message.id]);
+  // The source is summed up by sourceKey and earlierKey.
   const source = useMemo<HyperBotReplySource | undefined>(() => {
     const botInstance = replyInstance(message);
-    return botId ? { botId, ...(botInstance && { botInstance }), own: hyperBotMessageFileRecords(message), ...(chat && { chat }) } : undefined;
-  }, [sourceKey, chat]);
+    const earlier = JSON.parse(earlierKey) as HyperBotReplyFileRecord[][];
+    return botId ? { botId, ...(botInstance && { botInstance }), own: hyperBotMessageFileRecords(message), earlier } : undefined;
+  }, [sourceKey, earlierKey]);
   const index = files?.index;
   const fileLinks = useMemo<HyperMarkdownFileLinks | undefined>(() => !open || !source ? undefined : {
     match: (reference, kind) => {

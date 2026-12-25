@@ -61,6 +61,24 @@ test('a local bot reply names the bot instance that wrote it, and nothing else d
   expect(s.promptHistory(next, 10_000, 'b1')).toEqual(['[Owner]: asked', '[Local bot @b1]: reply', '[Bot @b1]: cloud reply', '[Bot @b1]: reply on uploads']);
 });
 
+test('a reply stored before replies named their writer takes it from its run once loaded, and nothing else does', () => {
+  const dir = tempDir();
+  const file = join(dir, 'state.json');
+  try {
+    const s = new HyperBotsStore(file);
+    const instance = s.botInstance('b1');
+    const run = s.createRun(runInput());
+    s.addMessage({ ...msg('r1', 'k1', 'reply on uploads'), author: { kind: 'bot', botId: 'b1' }, runId: run.id });
+    s.addMessage({ ...msg('r1', 'k2', 'another bot'), author: { kind: 'bot', botId: 'b2' }, runId: run.id });
+    s.addMessage({ ...msg('r1', 'k3', 'no run'), author: { kind: 'bot', botId: 'b1' }, runId: 'gone' });
+    s.addMessage({ ...msg('r1', 'k4', 'owner'), runId: run.id });
+    expect(s.listMessages('r1').map(m => m.botInstance)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(new HyperBotsStore(file).listMessages('r1').map(m => [m.text, m.botInstance])).toEqual([
+      ['reply on uploads', instance], ['another bot', undefined], ['no run', undefined], ['owner', undefined],
+    ]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('runs: create, update, model never changes, filters', () => {
   const s = new HyperBotsStore(null);
   const r = s.createRun(runInput());

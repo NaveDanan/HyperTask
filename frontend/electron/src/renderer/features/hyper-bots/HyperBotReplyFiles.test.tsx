@@ -7,7 +7,7 @@ import type { HyperBotAttachment, HyperBotFileInfo } from '@shared/HyperBotFiles
 import { HyperBotPreviewContext, hyperBotFilesChanged } from './HyperBotPreview';
 import { HyperBotTranscript } from './HyperBotTranscript';
 import {
-  hyperBotMessageFileRecords, hyperBotReplyFileReference, hyperBotReplyScopes, hyperBotResolveReplyFile,
+  HYPER_BOT_REPLY_PROJECTS, hyperBotMessageFileRecords, hyperBotReplyFileReference, hyperBotReplyScopes, hyperBotResolveReplyFile,
   type HyperBotReplyFileIndex, type HyperBotReplyFileRecord,
 } from './HyperBotReplyFiles';
 
@@ -35,8 +35,9 @@ describe('reply file references', () => {
     expect(hyperBotReplyFileReference('report.md#L3-L9', 'code')).toEqual(['report.md#L3-L9', 'report.md']);
     expect(hyperBotReplyFileReference('plan%20v2.docx#intro', 'link')).toEqual(['plan v2.docx']);
     expect(hyperBotReplyFileReference('./דוח.xlsx', 'link')).toEqual(['דוח.xlsx']);
-    // A literal '#' in a stored name is tried as written before the line suffix is dropped.
-    expect(hyperBotReplyFileReference('report.md%23L1', 'link')).toEqual(['report.md#L1', 'report.md']);
+    // A link's fragment is its line suffix; an encoded '#' is part of the name, never a suffix to drop.
+    expect(hyperBotReplyFileReference('report.md%23L1', 'link')).toEqual(['report.md#L1']);
+    expect(hyperBotReplyFileReference('report.md%23L1#L3', 'link')).toEqual(['report.md#L1']);
     // The length limit is the stored name's, not that of its percent-encoded form.
     const hebrew = 'ש'.repeat(70) + '.md';
     expect(hyperBotReplyFileReference(encodeURIComponent(hebrew), 'link')).toEqual([hebrew]);
@@ -60,12 +61,12 @@ describe('reply file references', () => {
     inBot('report.md'), inBot('Notes.txt'), inBot('report.md#L1'), inBot('scribe-only.md', OLD_SCOUT, 'scribe'),
     inProject('roadmap.docx', PROJECT_A), inProject('launch.md', PROJECT_B), inProject('gone.md', PROJECT_A),
   ];
-  const scout = { botId: 'scout', botInstance: NEW_SCOUT, chat };
-  const bot = (name: string) => ({ botId: 'scout', name, botInstance: NEW_SCOUT });
+  const scout = { botId: 'scout', botInstance: NEW_SCOUT, earlier: [chat] };
+  const bot = (name: string) => ({ botId: 'scout', name, digest: DIGEST, botInstance: NEW_SCOUT });
 
   it('finds a file only where a message of the chat carried it, and only while its folder still lists it', () => {
     expect(hyperBotResolveReplyFile(index, scout, ['report.md'])).toEqual(bot('report.md'));
-    expect(hyperBotResolveReplyFile(index, scout, ['roadmap.docx'])).toEqual({ botId: 'scout', name: 'roadmap.docx', projectId: PROJECT_A, projectName: 'Ops' });
+    expect(hyperBotResolveReplyFile(index, scout, ['roadmap.docx'])).toEqual({ botId: 'scout', name: 'roadmap.docx', digest: DIGEST, projectId: PROJECT_A, projectName: 'Ops' });
     // Listed, in the bot's folder and a project alike, but no message carried it: which one is meant is unknown.
     expect(hyperBotResolveReplyFile(index, scout, ['shared.csv'])).toBeNull();
     expect(hyperBotResolveReplyFile(index, scout, ['plan.md'])).toBeNull();
@@ -76,54 +77,74 @@ describe('reply file references', () => {
     expect(hyperBotResolveReplyFile(index, scout, ['notes.txt'])).toEqual(bot('Notes.txt'));
     // Another bot's folder is not the reply's, and that bot's own reply finds it.
     expect(hyperBotResolveReplyFile(index, scout, ['scribe-only.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { botId: 'scribe', botInstance: OLD_SCOUT, chat }, ['scribe-only.md'])).toEqual({ botId: 'scribe', name: 'scribe-only.md', botInstance: OLD_SCOUT });
-    expect(hyperBotResolveReplyFile(index, { botId: 'scribe', botInstance: OLD_SCOUT, chat }, ['report.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { botId: 'scribe', botInstance: OLD_SCOUT, earlier: [chat] }, ['scribe-only.md'])).toEqual({ botId: 'scribe', name: 'scribe-only.md', digest: DIGEST, botInstance: OLD_SCOUT });
+    expect(hyperBotResolveReplyFile(index, { botId: 'scribe', botInstance: OLD_SCOUT, earlier: [chat] }, ['report.md'])).toBeNull();
     // A reply whose writing bot instance is unknown never takes files from the bot's folder; projects stay.
-    expect(hyperBotResolveReplyFile(index, { botId: 'scout', chat }, ['report.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { botId: 'scout', chat }, ['launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', projectId: PROJECT_B });
+    expect(hyperBotResolveReplyFile(index, { botId: 'scout', earlier: [chat] }, ['report.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { botId: 'scout', earlier: [chat] }, ['launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', digest: DIGEST, projectId: PROJECT_B });
     // A project file opens through the bot that listed it, also for a reply of a bot deleted since.
-    expect(hyperBotResolveReplyFile(index, { botId: 'gone', chat }, ['launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', projectId: PROJECT_B });
+    expect(hyperBotResolveReplyFile(index, { botId: 'gone', earlier: [chat] }, ['launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', digest: DIGEST, projectId: PROJECT_B });
     // The name as written is tried before its shorter form.
     expect(hyperBotResolveReplyFile(index, scout, ['report.md#L1', 'report.md'])).toEqual(bot('report.md#L1'));
-    expect(hyperBotResolveReplyFile(index, scout, ['launch.md#L1', 'launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', projectId: PROJECT_B });
+    expect(hyperBotResolveReplyFile(index, scout, ['launch.md#L1', 'launch.md'])).toEqual({ botId: 'scout', name: 'launch.md', digest: DIGEST, projectId: PROJECT_B });
     // Nothing carried at all: nothing links.
     expect(hyperBotResolveReplyFile(index, { botId: 'scout', botInstance: NEW_SCOUT }, ['report.md'])).toBeNull();
   });
 
   it('never guesses: files of the name in two folders, two names apart only in case, or a folder not known give no link', () => {
     const both = [inProject('both.md', PROJECT_A), inProject('both.md', PROJECT_B)];
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: both }, ['both.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [...both].reverse() }, ['both.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [inProject('both.md', PROJECT_B)] }, ['both.md'])).toEqual({ botId: 'scout', name: 'both.md', projectId: PROJECT_B });
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [both] }, ['both.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[...both].reverse()] }, ['both.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inProject('both.md', PROJECT_B)]] }, ['both.md'])).toEqual({ botId: 'scout', name: 'both.md', digest: DIGEST, projectId: PROJECT_B });
     // The bot's folder and a project: two folders as well.
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [inBot('shared.csv'), inProject('shared.csv', PROJECT_A)] }, ['shared.csv'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [inProject('Case.md', PROJECT_A), inProject('case.MD', PROJECT_A)] }, ['case.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [inProject('Case.md', PROJECT_A)] }, ['CASE.md'])).toEqual({ botId: 'scout', name: 'Case.md', projectId: PROJECT_A, projectName: 'Ops' });
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inBot('shared.csv'), inProject('shared.csv', PROJECT_A)]] }, ['shared.csv'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inProject('Case.md', PROJECT_A), inProject('case.MD', PROJECT_A)]] }, ['case.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inProject('Case.md', PROJECT_A)]] }, ['CASE.md'])).toEqual({ botId: 'scout', name: 'Case.md', digest: DIGEST, projectId: PROJECT_A, projectName: 'Ops' });
     // A project not listed (one too many for the list), or a folder whose listing failed, may hold anything.
     const unlisted = '66666666-6666-4666-8666-666666666666';
-    expect(hyperBotResolveReplyFile(index, { ...scout, chat: [inProject('launch.md', unlisted)] }, ['launch.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inProject('launch.md', unlisted)]] }, ['launch.md'])).toBeNull();
     const failed: HyperBotReplyFileIndex = { folders: index.folders.map(folder => ({ ...folder, names: [], failed: true as const })) };
     expect(hyperBotResolveReplyFile(failed, scout, ['roadmap.docx'])).toBeNull();
     expect(hyperBotResolveReplyFile(failed, scout, ['report.md'])).toBeNull();
   });
 
   it('decides by the reply\'s own files first, with their version, and never opens another folder\'s copy once one is gone', () => {
-    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inBot('plan.md')] }, ['plan.md'])).toEqual({ ...bot('plan.md'), digest: DIGEST });
+    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inBot('plan.md')] }, ['plan.md'])).toEqual(bot('plan.md'));
     // Its own project file, though the chat also carried a bot folder file of the name.
-    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inProject('shared.csv', PROJECT_A)], chat: [...chat, inBot('shared.csv')] }, ['shared.csv']))
+    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inProject('shared.csv', PROJECT_A)], earlier: [[...chat, inBot('shared.csv')]] }, ['shared.csv']))
       .toEqual({ botId: 'scout', name: 'shared.csv', digest: DIGEST, projectId: PROJECT_A, projectName: 'Ops' });
     // Its project no longer has plan.md: the bot folder's plan.md is another file.
-    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inProject('plan.md', PROJECT_A)], chat: [...chat, inBot('plan.md')] }, ['plan.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inProject('plan.md', PROJECT_A)], earlier: [[...chat, inBot('plan.md')]] }, ['plan.md'])).toBeNull();
     // Two of its own files of the name, in two projects.
     expect(hyperBotResolveReplyFile(index, { ...scout, own: [inProject('both.md', PROJECT_A), inProject('both.md', PROJECT_B)] }, ['both.md'])).toBeNull();
   });
 
   it('takes a reply\'s bot folder files only from the bot instance that wrote it', () => {
     const recreated: HyperBotReplyFileIndex = { folders: [{ botId: 'scout', botInstance: NEW_SCOUT, names: ['report.md'] }, { botId: 'scout', botInstance: OLD_SCOUT, names: [] }] };
-    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: OLD_SCOUT, chat: [inBot('report.md', OLD_SCOUT)] }, ['report.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: OLD_SCOUT, chat: [inBot('report.md')] }, ['report.md'])).toBeNull();
-    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: NEW_SCOUT, chat: [inBot('report.md')] }, ['report.md'])).toEqual(bot('report.md'));
+    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: OLD_SCOUT, earlier: [[inBot('report.md', OLD_SCOUT)]] }, ['report.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: OLD_SCOUT, earlier: [[inBot('report.md')]] }, ['report.md'])).toBeNull();
+    expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: NEW_SCOUT, earlier: [[inBot('report.md')]] }, ['report.md'])).toEqual(bot('report.md'));
     expect(hyperBotResolveReplyFile(recreated, { botId: 'scout', botInstance: NEW_SCOUT, own: [inBot('report.md', OLD_SCOUT)] }, ['report.md'])).toBeNull();
+  });
+
+  it('lets the nearest earlier message decide, among files the reply\'s bot can reach, whatever came after', () => {
+    // Nearest first: the project B copy was handed over last before the reply.
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inProject('both.md', PROJECT_B)], [inProject('both.md', PROJECT_A)]] }, ['both.md']))
+      .toEqual({ botId: 'scout', name: 'both.md', digest: DIGEST, projectId: PROJECT_B });
+    // A file sent to two bots at once: only the reply's own bot's copy is its own.
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inBot('report.md'), inBot('report.md', OLD_SCOUT, 'scribe')]] }, ['report.md'])).toEqual(bot('report.md'));
+    // Another bot's file of the name, nearer, is passed over for one the reply's bot can reach.
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[inBot('roadmap.docx', OLD_SCOUT, 'scribe')], [inProject('roadmap.docx', PROJECT_A)]] }, ['roadmap.docx']))
+      .toEqual({ botId: 'scout', name: 'roadmap.docx', digest: DIGEST, projectId: PROJECT_A, projectName: 'Ops' });
+    // The reply's own files of the name decide, also when none is the reply's bot's: no earlier file stands in.
+    expect(hyperBotResolveReplyFile(index, { ...scout, own: [inBot('report.md', OLD_SCOUT, 'scribe')], earlier: [chat] }, ['report.md'])).toBeNull();
+  });
+
+  it('opens a file as the version a message carried, so a file put in its place shows as changed', () => {
+    const before = 'b'.repeat(64);
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[{ ...inBot('report.md'), digest: before }]] }, ['report.md'])).toEqual({ ...bot('report.md'), digest: before });
+    // A record without a version opens the file as listed.
+    expect(hyperBotResolveReplyFile(index, { ...scout, earlier: [[{ botId: 'scout', name: 'report.md', botInstance: NEW_SCOUT }]] }, ['report.md'])).toEqual({ botId: 'scout', name: 'report.md', botInstance: NEW_SCOUT });
   });
 
   const file = (name: string, patch: Partial<HyperBotAttachment> = {}): HyperBotAttachment => ({ botId: 'scout', name, size: 1, digest: DIGEST, type: 'text', ...patch });
@@ -156,6 +177,15 @@ describe('reply file references', () => {
     expect(scopes.projectIds).toEqual([PROJECT_B, PROJECT_A]);
     expect(scopes.names.get(PROJECT_A)).toBe('Ops');
     expect(scopes.records.map(record => record.name)).toEqual(['x.md', 'y.md', 'a.md', 'b.md', 'c.md']);
+    expect(scopes.messages.map(entry => entry.files.length)).toEqual([1, 1, 2, 1]);
+  });
+
+  it('lists every project one reply handed over, and no more than the chat\'s newest ones up to the limit', () => {
+    const project = (n: number) => `99999999-9999-4999-8999-${String(n).padStart(12, '0')}`;
+    const reply = (count: number) => hyperBotReplyScopes({ settings: HYPER_BOTS_DEFAULT_SETTINGS, roomId: 'ops', messages: [message(1, { author: { kind: 'bot', botId: 'scout' }, botInstance: NEW_SCOUT,
+      artifacts: Array.from({ length: count }, (_, i) => file(`x${i}.md`, { projectId: project(i) })) })] });
+    expect(reply(12).projectIds).toHaveLength(12);
+    expect(reply(HYPER_BOT_REPLY_PROJECTS + 5).projectIds).toEqual(Array.from({ length: HYPER_BOT_REPLY_PROJECTS }, (_, i) => project(HYPER_BOT_REPLY_PROJECTS + 4 - i)));
   });
 });
 
@@ -227,9 +257,9 @@ describe('file names in a bot reply', () => {
     // A link never holds another control.
     expect(container.querySelector('.hb-reply-file-link .hb-reply-file-link, .hb-reply-file-link button')).toBeNull();
     act(() => links(container)[1]!.click());
-    expect(open).toHaveBeenLastCalledWith({ botId: 'scout', name: 'plan v2.docx', botInstance: NEW_SCOUT });
+    expect(open).toHaveBeenLastCalledWith({ botId: 'scout', name: 'plan v2.docx', digest: DIGEST, botInstance: NEW_SCOUT });
     act(() => links(container)[3]!.click());
-    expect(open).toHaveBeenLastCalledWith({ botId: 'scout', name: 'roadmap.docx', projectId: PROJECT_B, projectName: 'Launch' });
+    expect(open).toHaveBeenLastCalledWith({ botId: 'scout', name: 'roadmap.docx', digest: DIGEST, projectId: PROJECT_B, projectName: 'Launch' });
   });
 
   it('draws text that names no listed file exactly as a reply without file links', async () => {
@@ -240,6 +270,7 @@ describe('file names in a bot reply', () => {
       '- רשימה "12 [ABC](missing.md) 2020"\n- [read](./missing.md) and [gone](file:///temp/report.md)',
       'Looks blocked: <span title="Blocked URL: report.md">Plain [blocked]</span>.',
       'Listed and carried, but more than a name: <code>report.md<strong>.bak</strong></code>.',
+      '<pre><a href="missing.md">plain</a></pre>',
     ].join('\n\n');
     const attachments = [attached('report.md'), attached('undefined')];
     const plain = setup(text, { preview: false, attachments });
@@ -264,6 +295,21 @@ describe('file names in a bot reply', () => {
     ]);
     expect(links(container)[0]!.querySelector('code')?.textContent).toBe('.bak');
     expect(links(container)[2]!.querySelector('bdi[dir="auto"] > [data-streamdown="strong"]')?.textContent).toBe('report');
+  });
+
+  it('keeps a reply\'s link to what was handed over before it, whatever a later message carries', async () => {
+    const later = message(3, { text: 'Here is another one.', attachments: [attached('roadmap.docx')] });
+    const { container, open } = setup('Read `roadmap.docx`.', { folders: { scout: files('roadmap.docx'), [PROJECT_B]: files('roadmap.docx') }, extra: [later] });
+    await settle();
+    act(() => links(container)[0]!.click());
+    expect(open).toHaveBeenLastCalledWith({ botId: 'scout', name: 'roadmap.docx', digest: DIGEST, projectId: PROJECT_B, projectName: 'Launch' });
+  });
+
+  it('links nothing a later message carries, as when the earlier messages are not loaded', async () => {
+    const later = message(3, { text: 'Here it is.', attachments: [attached('roadmap.docx')] });
+    const { container } = setup('Read `roadmap.docx`.', { folders: { scout: files('roadmap.docx'), [PROJECT_B]: files('roadmap.docx') }, extra: [later], attachments: [] });
+    await settle();
+    expect(links(container)).toHaveLength(0);
   });
 
   it('keeps drawn file links when a snapshot brings new copies of the same reply and files', async () => {

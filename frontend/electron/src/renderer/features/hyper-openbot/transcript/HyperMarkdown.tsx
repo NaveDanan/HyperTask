@@ -4,7 +4,7 @@ import { code } from '@streamdown/code';
 import { cn } from '@/lib/utils';
 import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
-import { Children, createContext, isValidElement, useContext, type ComponentProps, type ReactNode } from 'react';
+import { Children, cloneElement, createContext, isValidElement, useContext, type ComponentProps, type ReactNode } from 'react';
 import { HyperCitation, hyperSafeHref } from './citations';
 import { useTr } from '@/i18n';
 type MarkdownRoot = Extract<NonNullable<Parameters<AllowElement>[2]>, { type: 'root' }>;
@@ -193,10 +193,13 @@ function drawnLabel(link: ReactNode): ReactNode {
   }
   return label.length === 1 ? label[0] : label;
 }
-function HyperMarkdownFileLink({ 'data-href': href, children }: Record<string, unknown>) {
+function HyperMarkdownFileLink({ node: _node, 'data-href': href, children, ...given }: Record<string, unknown>) {
   const files = useContext(HyperMarkdownFiles);
   const file = files && typeof href === 'string' ? files.match(href, 'link') : null;
-  return file != null ? files!.render(file, drawnLabel(Children.toArray(children as ReactNode)[0])) : <>{children as ReactNode}</>;
+  const [link] = Children.toArray(children as ReactNode);
+  if (file != null) return files!.render(file, drawnLabel(link));
+  // What Streamdown gives the wrapper in the link's place (data-block in a <pre>) belongs to the link as drawn.
+  return Object.keys(given).length && isValidElement<Record<string, unknown>>(link) ? cloneElement(link, given) : <>{children as ReactNode}</>;
 }
 /** Streamdown's own inline code look, kept for code that names no file. */
 function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper-link-label': inLink, ...props }: ComponentProps<'code'> & { node?: unknown; 'data-hyper-link-label'?: unknown }) {

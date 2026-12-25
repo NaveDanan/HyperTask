@@ -431,6 +431,12 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     for (const message of messages) for (const entry of message.plan ?? []) entry.botInstance = instanceFor(botInstances, entry.botId);
     repaired = true;
   }
+  // Replies stored before they named their writer take it from their run while it is on file (as later replies do).
+  const runInstances = new Map(runs.flatMap(run => run.botInstance ? [[run.id, run] as const] : []));
+  for (const m of messages) {
+    const run = m.author.kind === 'bot' && !m.replyInstance && !m.localReplyBy && m.runId ? runInstances.get(m.runId) : undefined;
+    if (run && m.author.kind === 'bot' && run.botId === m.author.botId) m.replyInstance = run.botInstance;
+  }
   return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, roomInstances: { ...shape.data.roomInstances }, retiredRooms: shape.data.retiredRooms.slice(-HYPER_BOTS_RETIRED_ROOMS), projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperArtifactSkillsVersion: shape.data.hyperArtifactSkillsVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
