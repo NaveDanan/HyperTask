@@ -115,8 +115,9 @@ if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'io.hyp
 
 // Allow WebAudio/AudioWorklet capture to resume immediately when triggered via global hotkey IPC.
 app.commandLine?.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-// Lets a frame's `focus-without-user-activation 'none'` take effect, so an HTML preview cannot pull the keyboard
-// away from the app's text boxes (HyperHtmlPreview.ts). Frames without that policy are unaffected.
+// A frame from another origin may take keyboard focus only after a click in it, so an HTML preview cannot pull the
+// keyboard away from the app's text boxes (HyperHtmlPreview.ts). This holds for every such frame, so Hyper App frames,
+// including the checker's, allow `focus-without-user-activation *` to focus their own first field or canvas on open.
 app.commandLine?.appendSwitch('enable-blink-features', 'BlockingFocusWithoutUserActivation');
 
 /**

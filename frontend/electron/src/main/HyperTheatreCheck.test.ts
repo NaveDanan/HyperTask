@@ -406,6 +406,8 @@ describe('helpers', () => {
     const page = hyperTheatreHostPage({ document: '<script>alert(1)</script>', channel: 'c', theme: 'dark', width: 1, height: 1, storage: { a: '</script>' },
       mocks: { documents: { sheets: [{ name: '</script>.csv', size: 1, sheets: [{ name: '<!--', columns: ['</script>'], rows: [], rtl: false }] }] } } }, 'he', []);
     expect(page).toContain('sandbox="allow-scripts"');
+    // The app may focus its own first field on open, as it can in the app window.
+    expect(page).toContain('allow="focus-without-user-activation *"');
     expect(page).toContain('writable:false,project:null');
     expect(page).toContain('"rtl"');
     expect(page.match(/<\/script/g)).toHaveLength(1);

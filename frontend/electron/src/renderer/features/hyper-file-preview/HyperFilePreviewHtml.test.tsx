@@ -167,6 +167,27 @@ it('runs a restored tab the owner opens again from the file as it is now, never 
   expect(open.mock.calls[0]![0].html).not.toContain('OLD-PAGE');
 });
 
+it('reloads a page that pulled the keyboard away from the owner\'s text box and gives the box its focus back', async () => {
+  const open = bridge(async () => ({ ok: true, value: { url: hyperHtmlPreviewUrl('f1') } }));
+  const root = await mount(['grab.html'], fakeApi({ 'grab.html': '<input autofocus>' }));
+  const box = document.createElement('textarea');
+  document.body.append(box);
+  const before = root.querySelector('iframe')!;
+  box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  box.focus();
+  before.focus();
+  await act(async () => { window.dispatchEvent(new Event('blur')); });
+  await settle();
+  const after = root.querySelector('iframe')!;
+  expect(after).not.toBe(before);
+  expect(after.getAttribute('src')).toBe(hyperHtmlPreviewUrl('f1'));
+  expect(document.activeElement).toBe(box);
+  // The same page reloads in place: main keeps serving it, nothing is opened or closed.
+  expect(open).toHaveBeenCalledOnce();
+  expect(open.close).not.toHaveBeenCalled();
+  box.remove();
+});
+
 it('restores saved tabs as restored, never saves that, and drops it when the owner opens or shows the file', async () => {
   localStorage.setItem('hypertask.hyperFilePreview.v1', JSON.stringify({ scout: { open: true, activeId: 'file:scout:::a.html', maximized: false,
     tabs: [{ id: 'file:scout:::a.html', target: { botId: 'scout', name: 'a.html' }, revision: 3, rendered: true }, { id: 'file:scout:::b.html', target: { botId: 'scout', name: 'b.html' }, revision: 0 }] } }));

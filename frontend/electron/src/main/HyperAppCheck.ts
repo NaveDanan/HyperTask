@@ -107,7 +107,7 @@ export function hyperAppChecker(locale: string, uploads?: HyperBotUpload[], opti
         const channel = randomUUID(); window.setContentSize(variant.width, variant.height);
         const source = hyperAppSandboxDocument(app, { channel, hostOrigin: 'hyper-app://check', locale, theme: variant.theme, probe: true });
         const assets = variant.empty ? [] : hyperAppUploadAssets(uploads, options.assets);
-        host = `<html><head><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}"></iframe><script>
+        host = `<html><head><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}" allow="focus-without-user-activation *"></iframe><script>
 ${hyperAppMockScript()}
 const frame=document.querySelector('iframe'),channel=${literal(channel)},assets=${literal(assets)};
 let storage=${literal(variant.empty ? {} : input.fixtures)};window.hyperReports={};window.hyperBridge=[];window.hyperLoaded=false;
