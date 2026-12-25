@@ -9,11 +9,29 @@
  * - The response CSP blocks every load from outside the document (only inline code, styles and data:/blob:
  *   media), and its `sandbox` directive keeps the page opaque even if it were ever loaded outside the frame.
  * - `Connection-Allowlist: ()` stops WebRTC, which `connect-src` does not cover.
- * - Main cancels any frame navigation that is not to a preview page it is serving, so links and redirects
- *   inside the page go nowhere.
+ * - Main cancels any frame navigation that is not to a preview page the same window is serving, and the
+ *   desktop renderer's `frame-src` stops it too, so links and redirects inside the page go nowhere.
  * - The desktop renderer's CSP is unchanged: it already allows `hyper-app:` frames for Hyper Apps.
  */
 export const HYPER_HTML_PREVIEW_SANDBOX = 'allow-scripts';
+
+/**
+ * A stopped navigation leaves an empty error page in the frame, so a click on a link would blank the preview.
+ * This first script cancels clicks on links that leave the document; links within the page still scroll.
+ * It is a convenience, not a limit: a page that removes it only blanks itself.
+ */
+export const HYPER_HTML_PREVIEW_LINK_GUARD = '<script>addEventListener("click",function(e){var t=e.target,a=t&&t.closest&&t.closest("a[href],area[href]");if(!a)return;var h=a.getAttribute("href")||"";'
+  + 'try{var u=new URL(h,location.href)}catch(x){e.preventDefault();return}'
+  + 'if(!(u.hash&&u.href.split("#")[0]===location.href.split("#")[0]))e.preventDefault()},true)</script>';
+
+/** Leading byte-order mark, white space, comments and doctype: a script before the doctype would switch the page to quirks mode. */
+const PROLOGUE = /^\uFEFF?(?:\s|<!--[\s\S]*?-->)*(?:<!doctype[^>]*>)?/i;
+
+/** The page as served: the file's own markup with the link guard placed first after its doctype. */
+export function hyperHtmlPreviewDocument(html: string) {
+  const prologue = PROLOGUE.exec(html)?.[0] ?? '';
+  return prologue + HYPER_HTML_PREVIEW_LINK_GUARD + html.slice(prologue.length);
+}
 
 /** The same limit as a file read for preview (HYPER_BOT_PREVIEW_BYTES); a decoded page is never longer. */
 export const HYPER_HTML_PREVIEW_LIMIT = 16 * 1024 * 1024;

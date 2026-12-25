@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
-import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
+import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_LINK_GUARD, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewDocument, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
 import { registerHyperAppSandboxHost, registerHyperAppScheme } from './HyperAppSandboxHost';
 const calls = vi.hoisted(() => ({ handlers: new Map<string, (event: any, raw: unknown) => Promise<any>>(),
@@ -100,7 +100,7 @@ it('keeps no page when the window closes while a version 3 app compiles', async 
   expect(await pending).toMatchObject({ ok: false });
 });
 
-it('serves an HTML preview page as written, isolated by its headers, to the window that asked only', async () => {
+it('serves an HTML preview page as written plus the link guard, isolated by its headers, to the window that asked only', async () => {
   const sender = Object.assign(new EventEmitter(), { id: 12, getURL: () => 'file:///test/index.html' });
   const other = Object.assign(new EventEmitter(), { id: 13, getURL: () => 'file:///test/index.html' });
   const event = { sender }, otherEvent = { sender: other };
@@ -115,7 +115,7 @@ it('serves an HTML preview page as written, isolated by its headers, to the wind
   expect(result.value.url).toMatch(/^hyper-app:\/\/preview\/[0-9a-f-]{36}$/);
   const response = calls.protocol!(new Request(result.value.url));
   expect(response.status).toBe(200);
-  expect(await response.text()).toBe(html);
+  expect(await response.text()).toBe('<!doctype html>' + HYPER_HTML_PREVIEW_LINK_GUARD + html.slice('<!doctype html>'.length));
   // The header policy wins over anything the page declares: a meta tag can only narrow it.
   expect(Object.fromEntries(response.headers)).toEqual(hyperHtmlPreviewHeaders());
   expect(response.headers.get('content-security-policy')).toBe(HYPER_HTML_PREVIEW_PAGE_CSP);
@@ -137,6 +137,9 @@ it('serves an HTML preview page as written, isolated by its headers, to the wind
   for (const url of ['https://example.invalid/', 'http://127.0.0.1:1/', 'file:///C:/Windows/win.ini', 'data:text/html,<p>x', 'hyper-app://preview/missing', 'hyper-app://preview/' + result.value.url.slice(-36) + '/x', 'about:blank', 'not a url'])
     expect(navigate(sender, url), url).toBe(false);
   expect(navigate(sender, 'https://example.invalid/', true)).toBe(true);
+  // Another window may not load this window's page, even knowing its address.
+  await open(otherEvent, { html: '<p>guard</p>' });
+  expect(navigate(other, result.value.url)).toBe(false);
 
   // Each window keeps its last four pages; others' pages are untouched.
   const theirs = await open(otherEvent, { html: '<p>theirs</p>' });
@@ -146,7 +149,16 @@ it('serves an HTML preview page as written, isolated by its headers, to the wind
   for (const page of later) expect(calls.protocol!(new Request(page.value.url)).status).toBe(200);
   sender.emit('destroyed');
   for (const page of later) expect(calls.protocol!(new Request(page.value.url)).status).toBe(404);
-  expect(await calls.protocol!(new Request(theirs.value.url)).text()).toBe('<p>theirs</p>');
+  expect(await calls.protocol!(new Request(theirs.value.url)).text()).toBe(HYPER_HTML_PREVIEW_LINK_GUARD + '<p>theirs</p>');
   other.emit('did-navigate');
   expect(calls.protocol!(new Request(theirs.value.url)).status).toBe(404);
+});
+
+it('puts the link guard first after the doctype, so the page keeps standards mode', () => {
+  const G = HYPER_HTML_PREVIEW_LINK_GUARD;
+  expect(hyperHtmlPreviewDocument('<p>x</p>')).toBe(G + '<p>x</p>');
+  expect(hyperHtmlPreviewDocument('<!DOCTYPE html>\n<html><p>x')).toBe('<!DOCTYPE html>' + G + '\n<html><p>x');
+  expect(hyperHtmlPreviewDocument('\uFEFF  <!-- made by a bot -->\n<!doctype html><p>x')).toBe('\uFEFF  <!-- made by a bot -->\n<!doctype html>' + G + '<p>x');
+  expect(hyperHtmlPreviewDocument('<!-- note --><p>x')).toBe('<!-- note -->' + G + '<p>x');
+  expect(hyperHtmlPreviewDocument('')).toBe(G);
 });

@@ -1477,7 +1477,7 @@
       "showRenderedMarkdown": "Show rendered markdown",
       "showHtmlSource": "Show HTML source",
       "showRenderedHtml": "Show rendered page",
-      "htmlOffline": "Shown offline: the page's scripts run, but nothing loads from the internet or from other files, and links do not open.",
+      "htmlOffline": "Shown offline: the page's scripts run, but nothing loads from the internet or from other files, and links to other pages do not open.",
       "htmlError": "Could not show this page.",
       "showSource": "Show source",
       "showTable": "Show table",

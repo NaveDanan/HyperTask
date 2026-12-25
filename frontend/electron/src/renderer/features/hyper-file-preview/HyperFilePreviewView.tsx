@@ -148,6 +148,8 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
   // The header actions act on the file that is shown: the current one once it has changed since the reply.
   const target = file?.ok ? file.target : tab.target;
   const showsSource = !!content && !(renderedMode && rendered);
+  // A rendered page shows the whole file; Copy would take only its first 1 MB, so it waits for the source view.
+  const htmlCut = renderedMode === 'html' && rendered && !!content?.truncated;
 
   const act = async (which: 'save' | 'launch' | 'reveal', run: () => Promise<IpcResult<unknown>>, fallback: string) => {
     if (busy) return;
@@ -205,7 +207,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
       {showsSource && <HyperFilePreviewAction label={wrap ? tr('hyperBots.preview.wrapOff') : tr('hyperBots.preview.wrapOn')} pressed={wrap} onPress={() => onPatch({ wrap: !wrap })}>
         <WrapText className="size-3.5" />
       </HyperFilePreviewAction>}
-      {content && <HyperFilePreviewAction label={copied ? tr('hyperBots.preview.copied') : content.truncated ? tr('hyperBots.preview.copyPreview') : tr('hyperBots.preview.copy')} onPress={copy}>
+      {content && !htmlCut && <HyperFilePreviewAction label={copied ? tr('hyperBots.preview.copied') : content.truncated ? tr('hyperBots.preview.copyPreview') : tr('hyperBots.preview.copy')} onPress={copy}>
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       </HyperFilePreviewAction>}
       <HyperFilePreviewAction label={tr('hyperBots.preview.refresh')} disabled={reading} onPress={() => setRetry(value => value + 1)}>

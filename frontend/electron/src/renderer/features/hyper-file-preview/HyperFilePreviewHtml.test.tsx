@@ -75,6 +75,7 @@ it('renders an HTML file as an isolated page by default, with a source toggle', 
   expect(frame.getAttribute('allow')).toContain("clipboard-read 'none'");
   expect(frame.getAttribute('title')).toBe('Contents of report.html');
   expect(root.textContent).toContain('Shown offline');
+  expect(byLabel(root, 'Copy contents')).not.toBeNull();
   // The markup is never put into the app's own document.
   expect(root.querySelector('h1')).toBeNull();
   expect(root.querySelector('.hfp-source')).toBeNull();
@@ -93,9 +94,13 @@ it('renders the whole file, not the 1 MB the source view shows, and does not say
   const root = await mount(['big.htm'], fakeApi({ 'big.htm': page }));
   expect(open.mock.calls[0]![0].html).toBe(page);
   expect(root.textContent).not.toContain('Preview limited to the first 1 MB');
+  // Copy would take only the first 1 MB of a page that shows in full, so it waits for the source view.
+  expect(byLabel(root, 'Copy contents')).toBeNull();
+  expect(byLabel(root, 'Copy preview')).toBeNull();
   await act(async () => byLabel(root, 'Show HTML source')!.click());
   await settle();
   expect(root.textContent).toContain('Preview limited to the first 1 MB');
+  expect(byLabel(root, 'Copy preview')).not.toBeNull();
 });
 
 it('shows an error with Try again when the page cannot be opened, and no frame', async () => {

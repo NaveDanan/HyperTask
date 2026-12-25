@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT, hyperParseAppCode } from '@shared/HyperAppCode';
 import { hyperAppNonce, hyperAppSandboxDocument, hyperAppSandboxHeaders } from '@shared/HyperAppSandbox';
-import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_ORIGIN, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
+import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_ORIGIN, hyperHtmlPreviewDocument, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
 import { hyperTheatreDocument } from './HyperTheatreDocument';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
 import { toIpcResult } from './settings-error';
@@ -28,13 +28,14 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
   const pages = new Map<string, { html: string; owner: number; nonce: string }>();
   const previews = new Map<string, { html: string; owner: number }>();
   const guarded = new WeakSet<object>();
-  // A frame may only load a page this host is serving; links, redirects and refreshes to anywhere else stop.
-  const served = (raw: string) => {
+  // A frame may only load a page this host is serving to its own window; links, redirects and refreshes to anywhere else stop.
+  const served = (raw: string, owner: number) => {
     let url: URL;
     try { url = new URL(raw); } catch { return false; }
     if (url.protocol !== 'hyper-app:') return false;
     const key = url.pathname.slice(1);
-    return url.hostname === 'sandbox' ? pages.has(key) : url.hostname === 'preview' && previews.has(key);
+    const page = url.hostname === 'sandbox' ? pages.get(key) : url.hostname === 'preview' ? previews.get(key) : undefined;
+    return page?.owner === owner;
   };
   const guard = (sender: WebContents) => {
     if (guarded.has(sender)) return;
@@ -46,7 +47,7 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
     };
     sender.once('destroyed', clean); sender.on('did-navigate', clean);
     sender.on('will-frame-navigate', navigation => {
-      if (!navigation.isMainFrame && !served(navigation.url)) navigation.preventDefault();
+      if (!navigation.isMainFrame && !served(navigation.url, owner)) navigation.preventDefault();
     });
   };
   protocol.handle('hyper-app', request => {
@@ -87,7 +88,7 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
     // The panel shows one file at a time; a few recent pages cover tab switches without holding many large files.
     const own = [...previews.entries()].filter(([, page]) => page.owner === owner);
     for (const [id] of own.slice(0, Math.max(0, own.length - 3))) previews.delete(id);
-    previews.set(key, { html, owner });
+    previews.set(key, { html: hyperHtmlPreviewDocument(html), owner });
     return { url: HYPER_HTML_PREVIEW_ORIGIN + key };
   }));
 }
