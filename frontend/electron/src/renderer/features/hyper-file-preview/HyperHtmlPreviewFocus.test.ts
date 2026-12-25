@@ -81,6 +81,34 @@ it('leaves a click inside the page and a Tab into it alone', async () => {
   expect(document.activeElement).toBe(tabbed.frame);
 });
 
+it('leaves a click into the page alone when the owner comes back from another window, though the app re-focuses its last field', async () => {
+  const { box, frame, taken, into } = setup();
+  box.focus();
+  await later();
+  // The owner switches to another window: the app window blurs with its own field still focused.
+  window.dispatchEvent(new Event('blur'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  // Coming back, Chromium fires focusin on that field again, then the owner's click lands in the page.
+  box.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  await into();
+  expect(taken).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(frame);
+});
+
+it('still takes focus back when the page pulls it as the owner clicks the box after coming back', async () => {
+  const { box, taken, into } = setup();
+  box.focus();
+  await later();
+  window.dispatchEvent(new Event('blur'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  box.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  await later();
+  box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await into();
+  expect(taken).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(box);
+});
+
 it('ignores a modifier key alone, so a Shift- or Ctrl-click into the page works', async () => {
   const { box, frame, taken, into } = setup();
   box.focus();

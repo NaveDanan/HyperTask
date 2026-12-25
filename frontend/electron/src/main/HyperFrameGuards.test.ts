@@ -20,6 +20,16 @@ it('places a frame inside a hyper-app: page, however deep, and nothing else', ()
   expect(hyperFrameInSandbox(disposed)).toBe(false);
 });
 
+it('places a frame however many frames deep it is, as a file of nested srcdoc frames can go past any fixed depth', () => {
+  const chain = (top: Frame, length: number) => { let frame = top; for (let i = 0; i < length; i++) frame = { url: 'about:srcdoc', origin: 'null', parent: frame }; return frame; };
+  for (const length of [63, 64, 65, 70, 200]) {
+    expect(hyperFrameInSandbox(chain(preview, length)), `${length} deep`).toBe(true);
+    expect(hyperBlockedFrameRequest({ url: 'http://127.0.0.1:9/static?d=secret', frame: chain(preview, length) as never, initiatorOrigin: 'null' }), `${length} deep`).toBe(true);
+    // The document editor's own nested previews stay outside, however deep.
+    expect(hyperFrameInSandbox(chain(app, length)), `app ${length} deep`).toBe(false);
+  }
+});
+
 it('refuses http(s) and ws(s) requests from hyper-app: frames, as an Alt+click on a link sends them', () => {
   const blocked = (url: string, frame: Frame | null) => hyperBlockedFrameRequest({ url, frame: frame as never });
   for (const url of ['https://example.invalid/?d=secret', 'http://127.0.0.1:9/x', 'ws://127.0.0.1:9/', 'WSS://example.invalid/'])
