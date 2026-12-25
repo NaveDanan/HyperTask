@@ -32,6 +32,21 @@ it('refuses http(s) and ws(s) requests from hyper-app: frames, as an Alt+click o
   expect(blocked('data:text/plain,x', preview)).toBe(false);
 });
 
+it('refuses a web request whose frame is already gone when a sandboxed page started it, as a page that removes its child frame on click does', () => {
+  const blocked = (initiatorOrigin: string | undefined, frame: unknown) => hyperBlockedFrameRequest({ url: 'http://127.0.0.1:9/alt?d=secret', frame: frame as never, initiatorOrigin });
+  const disposed = { get url(): string { throw new Error('Render frame was disposed'); }, parent: null };
+  // A sandboxed page (opaque origin) or a hyper-app: page, with no frame left, or one that can no longer be read.
+  for (const initiator of ['null', 'hyper-app://preview-0b9c', 'hyper-app://sandbox'])
+    for (const frame of [null, undefined, disposed]) expect(blocked(initiator, frame), `${initiator} ${String(frame)}`).toBe(true);
+  // The app page's own requests, built and in development, and main's net.fetch (no initiator) still pass.
+  for (const initiator of ['file://', 'http://localhost:5173', undefined])
+    for (const frame of [null, disposed]) expect(blocked(initiator, frame), String(initiator)).toBe(false);
+  expect(blocked('file://', app)).toBe(false);
+  // A readable frame decides, whoever started the request: the document editor preview keeps its requests.
+  expect(blocked('null', editorPreview)).toBe(false);
+  expect(hyperBlockedFrameRequest({ url: 'hyper-app://preview-0b9c/', frame: null, initiatorOrigin: 'null' })).toBe(false);
+});
+
 it('lets only the app page\'s own blob: downloads through, and refuses the rest before a Save dialog', () => {
   expect(hyperDownloadAllowed('blob:file:///6f1c-theme', 'file://')).toBe(true);
   expect(hyperDownloadAllowed('blob:http://localhost:5173/6f1c', 'http://localhost:5173')).toBe(true);
