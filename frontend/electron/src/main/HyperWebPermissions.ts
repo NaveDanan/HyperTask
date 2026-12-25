@@ -13,8 +13,11 @@ interface HyperWebPermissionOptions {
 interface HyperWebPermissionDetails { isMainFrame?: boolean; requestingUrl?: string; securityOrigin?: string }
 
 /** App frames (`hyper-app:` documents, or their opaque `null` origin) live inside a
- * trusted window, so trusting by webContents alone would grant them the window's permissions. */
+ * trusted window, so trusting by webContents alone would grant them the window's permissions.
+ * No frame in HyperTask needs a web permission, so every subframe is refused: a frame such as
+ * a srcdoc child of a preview page reports neither origin. */
 function hyperAppFrame(origin: string | undefined, details: HyperWebPermissionDetails | undefined) {
+  if (details?.isMainFrame === false) return true;
   if (details?.isMainFrame) return false;
   return [origin, details?.requestingUrl, details?.securityOrigin].some(value => value === 'null' || value?.startsWith('hyper-app:'));
 }

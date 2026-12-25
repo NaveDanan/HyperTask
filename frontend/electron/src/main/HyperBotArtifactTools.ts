@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { hyperOfficeReplaceSummary, hyperRewriteOffice } from './HyperOfficeRewrite';
 import { hyperWordReview } from './HyperWordReview';
+import { hyperWordPages } from './HyperWordPages';
 import { hyperBotLinePage, type HyperBotOfficeLine } from './HyperBotWordIntent';
 import { hyperAgentEscapeJson } from './HyperAgentOutput';
 import fs from 'node:fs';
@@ -1306,7 +1307,7 @@ export function hyperBotArtifactTools(
           hyperBotValidateArtifactSize(bytes);
           await hyperBotValidateDocument(targetOutputName!, bytes, signal);
           // Every Word file is read before it is saved. A fault or a failed review marks the file; it never stops the save.
-          const review = fileType === 'docx'
+          const reviewed = fileType === 'docx'
             ? await hyperWordReview({
                 bridge, candidate: outPath!, sources: originals, signal, cwd: stagingDir,
                 mode: args.action === 'replace' || args.action === 'rewrite' ? 'fill' : 'keep',
@@ -1321,6 +1322,11 @@ export function hyperBotArtifactTools(
             botId: resolved.botId,
             projectName: resolved.project?.name,
           });
+          // The pages of a Word file edited from one original (an attached file or a saved template) are compared with the
+          // original's after the save, so a slow or failed render never holds back or loses the file.
+          const review = reviewed && originals.length === 1 && /\.docx$/i.test(originals[0]!)
+            ? await hyperWordPages({ bridge, candidate: outPath!, source: originals[0]!, cwd: stagingDir, signal }, reviewed)
+            : reviewed;
 
           const verification = args.verify && fileType !== 'text'
             ? await runOptionalVerify(bridge, fileType as 'docx' | 'pdf' | 'pptx' | 'xlsx', outPath!, stagingDir, 144, signal, warnings)

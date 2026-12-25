@@ -35,6 +35,16 @@ it('grants trusted permissions to the HyperTask window but not to an app frame i
   expect(check(null, 'notifications', 'file:///', mainFrame)).toBe(false);
 });
 
+it('refuses every web permission to any subframe, such as a srcdoc child of a preview page', () => {
+  const { trusted, check, asked } = setup();
+  const srcdoc = { embeddingOrigin: 'file:///', isMainFrame: false, requestingUrl: 'about:srcdoc' };
+  for (const permission of ['notifications', 'media', 'fullscreen', 'clipboard-sanitized-write', 'clipboard-read']) {
+    expect(check(trusted, permission, '', srcdoc), permission).toBe(false);
+    expect(asked(trusted, permission, srcdoc), permission).toBe(false);
+    expect(check(trusted, permission, 'file:///', { isMainFrame: false, requestingUrl: 'file:///C:/HyperTask/out/renderer/index.html' }), permission).toBe(false);
+  }
+});
+
 it('still refuses clipboard reads while the Hyper-Bot vault owns the clipboard', () => {
   const { trusted, check, asked } = setup(true);
   expect(check(trusted, 'clipboard-read', 'file:///', mainFrame)).toBe(false);

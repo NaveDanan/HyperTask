@@ -1,13 +1,30 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
+// Selection and copy across virtualised rows follow t3code (apps/web/src/components/files/ReadOnlySourcePreview.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { measureElement, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import type { BundledLanguage, ThemedToken } from 'shiki';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useI18nStore, useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { HyperFilePreviewNotice } from './HyperFilePreviewChrome';
+import { HyperFilePreviewAction } from './HyperFilePreviewChrome';
+import { HyperFilePreviewFindBar, hyperFindMatches, hyperFirstMatchFrom, hyperIsFindShortcut, hyperPaintFind, hyperTextRange } from './HyperFilePreviewFind';
+import { useHyperPreviewScroll } from './HyperFilePreviewScroll';
+import { HyperFilePreviewSelection, hyperLineAt, hyperLineStarts } from './HyperFilePreviewSelection';
 
 /** Tokenising more than this on the page's thread can stall the app; larger files show plain lines. */
 export const HYPER_FILE_PREVIEW_HIGHLIGHT_BYTES = 200_000;
-/** Each line is a few elements; a 1 MB file of short lines would mount hundreds of thousands, so only the first ones show. */
-export const HYPER_FILE_PREVIEW_MAX_LINES = 10_000;
+/** Past this the row width stops growing with the longest line; longer lines still scroll. */
+const MAX_LINE_CH = 20_000;
+/** Rows measured on earlier visits, by tab and view: an estimate in their place would land a kept scroll position lines away. */
+const measuredRows = new Map<string, Map<number, number>>();
+const MAX_MEASURED = 20;
+
+/** The virtualizer keeps only sizes that differ from the estimate, so the earlier ones are merged in. Rows are keyed by index. */
+function keepMeasured(key: string, sizes: Map<number, number>) {
+  const merged = new Map([...(measuredRows.get(key) ?? []), ...sizes]);
+  measuredRows.delete(key);
+  measuredRows.set(key, merged);
+  while (measuredRows.size > MAX_MEASURED) measuredRows.delete(measuredRows.keys().next().value!);
+}
 
 const ALIASES: Record<string, string> = { h: 'c', cc: 'cpp', hpp: 'cpp', htm: 'html', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts', jsonl: 'json', ndjson: 'json', jsonc: 'jsonc', conf: 'ini', config: 'ini', env: 'dotenv', kts: 'kotlin', pyi: 'python', gql: 'graphql', bat: 'batch', cmd: 'batch' };
 /** Prose is shown per line in its own direction; code reads left to right. */
@@ -35,17 +52,51 @@ function highlighter(language: string) {
   return promise;
 }
 
+/** The file split at `\n`, `\r\n` and a lone `\r`; a final line break does not add an empty last line. */
+export function hyperSourceLines(text: string) {
+  const starts = hyperLineStarts(text);
+  const lines = starts.map((start, index) => {
+    const next = starts[index + 1];
+    if (next === undefined) return text.slice(start);
+    return text.slice(start, text.startsWith('\r\n', next - 2) ? next - 2 : next - 1);
+  });
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  return { starts, lines };
+}
+
+/** How many character cells the longest line takes, tabs counted at their full width. */
+function longestLine(lines: readonly string[]) {
+  let longest = 0;
+  for (const line of lines) {
+    if (line.length <= longest) continue;
+    let width = 0;
+    for (let index = 0; index < line.length; index++) width += line.charCodeAt(index) === 9 ? 8 - (width % 8) : 1;
+    longest = Math.max(longest, width);
+  }
+  return Math.min(longest, MAX_LINE_CH);
+}
+
 const Line = memo(function Line({ number, text, tokens, prose }: { number: number; text: string; tokens?: ThemedToken[]; prose: boolean }) {
-  return <div className="hfp-line">
+  return <>
     <span className="hfp-line__number" aria-hidden="true">{number}</span>
-    <span className="hfp-line__text" dir={prose ? 'auto' : undefined}>
+    {/* data-line marks the element holding exactly the line's text, which the selection and find read. */}
+    <span className="hfp-line__text" data-line={number} dir={prose ? 'auto' : undefined}>
       {tokens ? tokens.map((token, index) => <span key={index} style={token.htmlStyle as CSSProperties | undefined}>{token.content}</span>) : text}
     </span>
-  </div>;
+  </>;
 });
 
-/** Read-only source with line numbers and optional word wrap; code is highlighted with shiki when small enough. */
-export default function HyperFilePreviewSource({ name, text, wrap, label }: { name: string; text: string; wrap: boolean; label: string }) {
+/** The rows a part shows: Chromium cannot scroll past about 33 million pixels, so a file of very many lines comes in parts. */
+export const HYPER_FILE_PREVIEW_PART_LINES = 500_000;
+/** The part each tab was on. */
+const parts = new Map<string, number>();
+
+/**
+ * Read-only source with line numbers and optional word wrap; code is highlighted with shiki when small enough.
+ * Rows are virtualised, so a 16 MB log opens whole. Text can be selected and copied across rows that are not
+ * mounted (as in t3code's ReadOnlySourcePreview), and Ctrl+F finds in the whole file.
+ */
+export default function HyperFilePreviewSource({ name, text, wrap, label, positionKey }: { name: string; text: string; wrap: boolean; label: string; positionKey?: string }) {
   const { tr } = useTr();
   const locale = useI18nStore(state => state.locale);
   const { language, prose } = hyperFilePreviewLanguage(name);
@@ -55,19 +106,219 @@ export default function HyperFilePreviewSource({ name, text, wrap, label }: { na
     let cancelled = false;
     void highlighter(language).then(shiki => {
       if (cancelled || !shiki) return;
-      try { setTokens({ text, lines: shiki.tokens(text) }); } catch { /* plain lines stay */ }
+      // shiki breaks lines at LF only; a lone CR would join two rows into one.
+      try { setTokens({ text, lines: shiki.tokens(text.replace(/\r\n?/g, '\n')) }); } catch { /* plain lines stay */ }
     });
     return () => { cancelled = true; };
   }, [language, prose, text]);
-  const lines = text.split(/\r?\n/);
-  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
-  const highlighted = tokens?.text === text ? tokens.lines : null;
-  const shown = lines.length > HYPER_FILE_PREVIEW_MAX_LINES ? lines.slice(0, HYPER_FILE_PREVIEW_MAX_LINES) : lines;
-  return <>
-    {shown !== lines && <HyperFilePreviewNotice>{tr('hyperBots.preview.linesTruncated', { namedArgs: { shown: shown.length.toLocaleString(locale), total: lines.length.toLocaleString(locale) } })}</HyperFilePreviewNotice>}
-    <div className={cn('hfp-source', wrap && 'is-wrapped')} dir="ltr" role="region" aria-label={label} tabIndex={0}
-      style={{ '--hfp-gutter': `${String(shown.length).length + 1}ch` } as CSSProperties}>
-      <div className="hfp-source__lines">{shown.map((line, index) => <Line key={index} number={index + 1} text={line} tokens={highlighted?.[index]} prose={prose} />)}</div>
+  const { starts, lines } = useMemo(() => hyperSourceLines(text), [text]);
+  const highlighted = tokens?.text === text && tokens.lines.length >= lines.length && tokens.lines.length <= lines.length + 1 ? tokens.lines : null;
+
+  // A file of more lines than a part shows one part at a time.
+  const partCount = Math.ceil(lines.length / HYPER_FILE_PREVIEW_PART_LINES);
+  const [part, setPartState] = useState(() => Math.min(positionKey ? parts.get(positionKey) ?? 0 : 0, partCount - 1));
+  const setPart = (next: number) => {
+    setPartState(next);
+    if (!positionKey) return;
+    parts.delete(positionKey);
+    parts.set(positionKey, next);
+    if (parts.size > 200) parts.delete(parts.keys().next().value!);
+  };
+  const first = part * HYPER_FILE_PREVIEW_PART_LINES;
+  const count = Math.max(0, Math.min(HYPER_FILE_PREVIEW_PART_LINES, lines.length - first));
+  const shown = useMemo(() => first === 0 && count === lines.length ? lines : lines.slice(first, first + count), [lines, first, count]);
+  const longest = useMemo(() => wrap ? 0 : longestLine(shown), [shown, wrap]);
+
+  const scroll = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  // Rows are 1.25rem, and the Appearance settings change the rem.
+  const [lineHeight] = useState(() => (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) * 1.25);
+  const sizesKey = positionKey ? `${positionKey}:source:${part}:${wrap}:${text.length}` : undefined;
+  const [measured, setMeasured] = useState(() => sizesKey ? measuredRows.get(sizesKey) : undefined);
+  // A screenful of rows shows before the scroller is laid out (the first frame, a panel still hidden), rather than nothing.
+  const virtual = useVirtualizer({ count, getScrollElement: () => scroll.current, estimateSize: index => measured?.get(index) ?? lineHeight, overscan: 24,
+    initialRect: { width: 0, height: 800 }, observeElementRect: (instance, report) => observeElementRect(instance, rect => { if (rect.height > 0) report(rect); }),
+    // A row not laid out (a hidden panel) measures 0, which would mount every row; it keeps its estimate instead.
+    measureElement: (element, entry, instance) => measureElement(element, entry, instance) || lineHeight });
+  // A wrap toggle or another part changes every row; heights from an earlier visit of the same view are reused.
+  const layout = useRef(sizesKey);
+  useLayoutEffect(() => {
+    if (layout.current === sizesKey) return;
+    // The view being left keeps its heights for a return to it; measure() drops them.
+    if (layout.current) keepMeasured(layout.current, virtual.itemSizeCache as Map<number, number>);
+    layout.current = sizesKey;
+    setMeasured(sizesKey ? measuredRows.get(sizesKey) : undefined);
+    virtual.measure();
+  }, [virtual, sizesKey]);
+  useEffect(() => () => {
+    if (sizesKey) keepMeasured(sizesKey, virtual.itemSizeCache as Map<number, number>);
+  }, [sizesKey, virtual]);
+  useHyperPreviewScroll(scroll, positionKey && `${positionKey}:source:${part}`);
+
+  // Selection: kept as offsets, so a drag or Select All reaches rows that are not mounted.
+  const [selection] = useState(() => new HyperFilePreviewSelection());
+  useEffect(() => {
+    const sync = () => { if (rows.current) selection.sync(rows.current, text); };
+    // A drag that autoscrolls is usually released outside the preview.
+    const release = () => { if (rows.current) selection.release(rows.current, text); };
+    document.addEventListener('selectionchange', sync);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    return () => {
+      document.removeEventListener('selectionchange', sync);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+    };
+  }, [selection, text]);
+
+  // Find: matches over the whole text; only the mounted ones are painted.
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(findOpen ? query : '');
+  const matches = useMemo(() => hyperFindMatches(text, deferredQuery), [text, deferredQuery]);
+  const [current, setCurrent] = useState(-1);
+  const [reveal, setReveal] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+
+  const showMatch = (index: number) => {
+    setCurrent(index);
+    setReveal(value => value + 1);
+  };
+  // A new query starts at the first match from the top of the view.
+  const [matched, setMatched] = useState(matches);
+  if (matched !== matches) {
+    setMatched(matches);
+    const top = first + (scroll.current ? virtual.getVirtualItemForOffset(scroll.current.scrollTop)?.index ?? 0 : 0);
+    showMatch(matches.starts.length ? hyperFirstMatchFrom(matches.starts, starts[top] ?? 0) % matches.starts.length : -1);
+  }
+  /** The reveal last finished, and how many times the current one has scrolled. */
+  const revealed = useRef({ done: 0, tries: 0 });
+
+  const items = virtual.getVirtualItems();
+  useLayoutEffect(() => {
+    // The current match's line is scrolled to the middle unless it is already in view, in its own part.
+    let pending = revealed.current.done !== reveal && matches.starts[current] !== undefined;
+    if (pending) {
+      const line = hyperLineAt(starts, matches.starts[current]!);
+      const matchPart = Math.floor(line / HYPER_FILE_PREVIEW_PART_LINES);
+      if (matchPart !== part) {
+        revealed.current.tries = 0;
+        setPart(matchPart);
+        return;
+      }
+      if (revealed.current.tries < 3) {
+        const item = virtual.getVirtualItems().find(candidate => candidate.index === line - first);
+        const top = virtual.scrollOffset ?? 0;
+        const height = scroll.current?.clientHeight ?? 0;
+        if (!item || item.end + 8 <= top || item.start + 8 >= top + height) {
+          revealed.current.tries++;
+          virtual.scrollToIndex(line - first, { align: 'center' });
+          pending = false;
+        }
+      }
+    }
+    const root = rows.current;
+    if (!root) return;
+    selection.render(root, text);
+    const painted: Range[] = [];
+    let currentRange: Range | null = null;
+    if (matches.starts.length) {
+      for (const row of root.querySelectorAll<HTMLElement>('[data-line]')) {
+        const line = Number(row.dataset.line) - 1;
+        const lineStart = starts[line]!;
+        const lineEnd = starts[line + 1] ?? text.length;
+        for (let index = hyperFirstMatchFrom(matches.starts, lineStart); index < matches.starts.length && matches.starts[index]! < lineEnd; index++) {
+          const range = hyperTextRange(row, matches.starts[index]! - lineStart, Math.min(matches.ends[index]!, lineEnd) - lineStart);
+          if (!range) continue;
+          painted.push(range);
+          if (index === current) currentRange = range;
+        }
+      }
+    }
+    hyperPaintFind(painted, currentRange);
+    // The match itself is brought into view: down a long wrapped line, and across past the sticky line numbers.
+    if (pending) {
+      revealed.current = { done: reveal, tries: 0 };
+      if (currentRange && scroll.current) {
+        // A scroll to the row still being reconciled would undo this one when the row's measured height arrives.
+        virtual.cancelScroll();
+        const view = scroll.current.getBoundingClientRect();
+        const box = currentRange.getBoundingClientRect();
+        const gutter = root.querySelector<HTMLElement>('.hfp-line__number')?.offsetWidth ?? 0;
+        if (box.top < view.top || box.bottom > view.bottom) scroll.current.scrollTop += box.top - view.top - view.height / 3;
+        if (box.left < view.left + gutter || box.right > view.right) scroll.current.scrollLeft += box.left - view.left - gutter - (view.width - gutter) / 3;
+      }
+    }
+  });
+  useEffect(() => () => hyperPaintFind([], null), []);
+
+  const step = (direction: 1 | -1) => {
+    const total = matches.starts.length;
+    if (!total) return;
+    showMatch(((current < 0 ? (direction > 0 ? -1 : 0) : current) + direction + total) % total);
+  };
+  const openFind = () => {
+    const chosen = document.getSelection()?.toString() ?? '';
+    if (chosen && !/[\r\n]/.test(chosen) && chosen.length <= 200 && rows.current?.contains(document.getSelection()!.anchorNode)) setQuery(chosen);
+    setFindOpen(true);
+    // The field mounts with this render; focus it once it is there.
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
+  };
+  const closeFind = () => {
+    setFindOpen(false);
+    setCurrent(-1);
+    scroll.current?.focus({ preventScroll: true });
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (hyperIsFindShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (findOpen) { input.current?.focus(); input.current?.select(); } else openFind();
+    } else if (event.key === 'F3' && findOpen) {
+      event.preventDefault();
+      step(event.shiftKey ? -1 : 1);
+    } else if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyA' || event.key.toLowerCase() === 'a') && event.target === scroll.current) {
+      // The browser's Select All would take the page around the preview, and only the rows now mounted.
+      event.preventDefault();
+      if (rows.current) selection.selectAll(rows.current, text);
+    } else if (event.key === 'Escape' && findOpen && !event.nativeEvent.isComposing) {
+      // Wherever focus is in the preview (a find button too), Escape closes find, not the panel.
+      event.stopPropagation();
+      closeFind();
+    }
+  };
+  const onCopy = (event: ClipboardEvent<HTMLDivElement>) => {
+    const copied = rows.current ? selection.copy(rows.current, text) : undefined;
+    if (copied === undefined) return;
+    event.clipboardData.setData('text/plain', copied);
+    event.preventDefault();
+  };
+
+  const number = (value: number) => value.toLocaleString(locale);
+  const gutter = String(first + count).length + 1;
+  return <div className="hfp-source-view" onKeyDown={onKeyDown}>
+    {findOpen && <HyperFilePreviewFindBar inputRef={input} query={query} onQuery={setQuery} total={matches.starts.length} capped={matches.capped}
+      current={current} onStep={step} onClose={closeFind} />}
+    {partCount > 1 && <div className="hfp-toolbar hfp-source-parts">
+      <span role="status" className="flex-1 text-muted-foreground">
+        {/* The range is isolated left to right, so in Hebrew it still reads from-to. */}
+        {tr('hyperBots.preview.linesPart', { namedArgs: { range: `\u2066${number(first + 1)}–${number(first + count)}\u2069`, total: number(lines.length) } })}
+      </span>
+      <HyperFilePreviewAction label={tr('hyperBots.preview.previousPart')} disabled={part === 0} onPress={() => setPart(part - 1)}><ChevronUp className="size-3.5" /></HyperFilePreviewAction>
+      <HyperFilePreviewAction label={tr('hyperBots.preview.nextPart')} disabled={part + 1 >= partCount} onPress={() => setPart(part + 1)}><ChevronDown className="size-3.5" /></HyperFilePreviewAction>
+    </div>}
+    <div ref={scroll} key={part} className={cn('hfp-source', wrap && 'is-wrapped')} dir="ltr" role="region" aria-label={label} tabIndex={0}
+      style={{ '--hfp-gutter': `${gutter}ch`, '--hfp-longest': `${longest}ch` } as CSSProperties}
+      onCopy={onCopy}
+      onPointerDown={event => selection.press(event.button !== 0 || event.shiftKey)}
+      // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
+      onScrollCapture={() => { if (rows.current) selection.sync(rows.current, text); }}>
+      <div ref={rows} className="hfp-source__lines" style={{ height: virtual.getTotalSize() + 16 }}>
+        {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement} className="hfp-line"
+          style={{ transform: `translateY(${item.start + 8}px)` }}>
+          <Line number={first + item.index + 1} text={shown[item.index]!} tokens={highlighted?.[first + item.index]} prose={prose} />
+        </div>)}
+      </div>
     </div>
-  </>;
+  </div>;
 }

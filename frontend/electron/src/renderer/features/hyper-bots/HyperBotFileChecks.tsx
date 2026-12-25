@@ -2,6 +2,8 @@ import type { HyperBotsFileCheck } from '@shared/HyperBots';
 import { useTr } from '@/i18n';
 
 const DESIGN_ITEMS = new Set(['pictures', 'shapes', 'headers', 'footers', 'tables', 'frames', 'borders', 'styles']);
+/** Faults on the rendered pages (HyperWordPages), each worded with the page it is on (`value`) where it has one. */
+const PAGE_FAULTS = new Set(['pictures_lost', 'colour_lost', 'fills_lost', 'border_lost', 'blank', 'text_off']);
 
 /** Whether a reply hands over a Word file HyperTask found faults in: its own words then replace the model's. */
 export const hyperBotHasFileFaults = (checks: readonly HyperBotsFileCheck[] | undefined) => Boolean(checks?.some(check => check.faults.length));
@@ -20,6 +22,10 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
       return tr('hyperBots.fileCheck.designMissing', { namedArgs: { item, source: check.designSource ?? '' } });
     }
     if (row.code === 'not_edited') return tr('hyperBots.fileCheck.notEdited');
+    if (row.code.startsWith('page_')) {
+      const kind = row.code.slice(5);
+      return tr(`hyperBots.fileCheck.page.${PAGE_FAULTS.has(kind) ? kind : 'other'}`, { namedArgs: { page: row.value ?? '?' } });
+    }
     const namedArgs = { line: row.block || '?', text: row.text ?? '' };
     if (row.code === 'frame_changed') return tr('hyperBots.fileCheck.frameChanged', { namedArgs: { ...namedArgs, value: row.value ?? '' } });
     const key = row.code === 'untranslated' ? 'untranslated' : row.code === 'placeholder' ? 'placeholder' : 'problem';

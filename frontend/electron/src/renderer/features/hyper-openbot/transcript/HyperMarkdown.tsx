@@ -6,6 +6,7 @@ import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/Hype
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
 import { Children, cloneElement, createContext, isValidElement, useContext, type ComponentProps, type ReactNode } from 'react';
 import { HyperCitation, hyperSafeHref } from './citations';
+import { hyperRehypeHeadingIds } from './HyperMarkdownFragments';
 import { useTr } from '@/i18n';
 type MarkdownRoot = Extract<NonNullable<Parameters<AllowElement>[2]>, { type: 'root' }>;
 type MarkdownNode = MarkdownRoot['children'][number];
@@ -132,6 +133,8 @@ function directionalMarkdown() {
 }
 
 const directionalRehypePlugins = [...Object.values(defaultRehypePlugins), directionalMarkdown];
+const fragmentRehypePlugins = [...Object.values(defaultRehypePlugins), hyperRehypeHeadingIds];
+const directionalFragmentRehypePlugins = [...directionalRehypePlugins, hyperRehypeHeadingIds];
 
 /** Streamdown's own controls (copy code, table downloads, link prompts) in the owner's language; English is its fallback. */
 export function hyperMarkdownTranslations(tr: (key: string) => string): StreamdownTranslations {
@@ -215,15 +218,24 @@ const fileLinkPlugins = (directional: boolean) => {
 };
 const fileLinkRehypePlugins = { plain: fileLinkPlugins(false), directional: fileLinkPlugins(true) };
 
-export interface HyperMarkdownProps { content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void; fileLinks?: HyperMarkdownFileLinks }
-export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink, fileLinks }: HyperMarkdownProps) {
+export interface HyperMarkdownProps {
+  content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void;
+  /** A document of its own (the file preview): headings get ids and '#…' links scroll to them. Chat leaves '#…' links as text. */
+  fragmentLinks?: boolean;
+  /** Files a chat reply's code and relative links may name. */
+  fileLinks?: HyperMarkdownFileLinks;
+}
+export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink, fragmentLinks = false, fileLinks }: HyperMarkdownProps) {
   const { tr } = useTr();
   // Word wrap and the code size of the Appearance settings (styles/appearance-typography.css) apply here.
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
-  const rehypePlugins = fileLinks ? fileLinkRehypePlugins[directional ? 'directional' : 'plain'] : directional ? directionalRehypePlugins : undefined;
-  return <HyperMarkdownFiles.Provider value={fileLinks}><Streamdown
+  const rehypePlugins = fileLinks ? fileLinkRehypePlugins[directional ? 'directional' : 'plain']
+    : fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined;
+  const markdown = <HyperMarkdownFiles.Provider value={fileLinks}><Streamdown
     key={fileLinks ? 'files' : 'plain'}
     plugins={{ code }}
+    // A document is parsed whole, so heading ids are unique across it; chat keeps streaming.
+    mode={fragmentLinks ? 'static' : undefined}
     translations={hyperMarkdownTranslations(tr)}
     rehypePlugins={rehypePlugins}
     skipHtml
@@ -233,8 +245,10 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
     className={cn('hyper-markdown min-w-0 break-words text-sm [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:p-2', wordWrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : '[&_pre]:whitespace-pre', preserveLineBreaks && 'whitespace-pre-line', directional && 'hyper-markdown-directional', className)}
     components={{
       img: ({ alt }) => <span className="text-muted-foreground" data-hyper-markdown-image="blocked">{alt || tr('hyperOpenBot.transcript.imageNotDisplayed')}</span>,
-      a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink}>{children}</HyperCitation>,
+      a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink} fragmentLinks={fragmentLinks}>{children}</HyperCitation>,
       ...(fileLinks && { inlineCode: HyperMarkdownInlineCode, [FILE_LINK_TAG]: HyperMarkdownFileLink }),
     }}
   >{content}</Streamdown></HyperMarkdownFiles.Provider>;
+  // Fragment links look for their target only inside this wrapper.
+  return fragmentLinks ? <div data-hyper-markdown-fragments="" className="contents">{markdown}</div> : markdown;
 }
