@@ -31,11 +31,14 @@ afterAll(() => {
 });
 afterEach(() => { document.body.innerHTML = ''; highlights.clear(); });
 
+let renders = 0;
 async function render(text: string, name = 'big.log', wrap = false) {
+  // Each view is its own tab: scroll positions and parts are kept per tab.
+  const key = `tab${++renders}`;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<HyperFilePreviewSource name={name} text={text} wrap={wrap} label={name} positionKey="tab" />));
+  await act(async () => root.render(<HyperFilePreviewSource name={name} text={text} wrap={wrap} label={name} positionKey={key} />));
   const region = container.querySelector<HTMLElement>('.hfp-source')!;
   return {
     container,
@@ -49,7 +52,7 @@ async function render(text: string, name = 'big.log', wrap = false) {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }),
-    rerender: (next: string) => act(async () => root.render(<HyperFilePreviewSource name={name} text={next} wrap={wrap} label={name} positionKey="tab" />)),
+    rerender: (next: string) => act(async () => root.render(<HyperFilePreviewSource name={name} text={next} wrap={wrap} label={name} positionKey={key} />)),
     unmount: () => act(() => root.unmount()),
   };
 }
@@ -208,17 +211,18 @@ it('keeps highlighted code on its own lines when a line ends in a lone carriage 
 function transferEvent(type: 'copy' | 'dragstart') {
   const data: Record<string, string> = {};
   const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.defineProperty(event, type === 'copy' ? 'clipboardData' : 'dataTransfer', { value: { setData: (kind: string, value: string) => { data[kind] = value; } } });
+  data['text/html'] = '<p>the browser\'s own</p>';
+  Object.defineProperty(event, type === 'copy' ? 'clipboardData' : 'dataTransfer', { value: { setData: (kind: string, value: string) => { data[kind] = value; }, clearData: (kind: string) => { delete data[kind]; } } });
   return { event, data };
 }
 
-it('draws at most 20,000 characters of one line, so a one-line 1 MB file does not freeze the window, and copies it whole', async () => {
+it('draws at most 10,000 characters of one line, so a one-line 1 MB file does not freeze the window, and copies it whole', async () => {
   const long = '{"key":"value"},'.repeat(65_536);
   const text = long + '\nshort\n';
   const view = await render(text, 'min.json', true);
   const first = view.container.querySelector<HTMLElement>('[data-line="1"]')!;
-  expect(first.textContent!.length).toBe(20_000);
-  expect(first.parentElement!.querySelector('.hfp-line__cut')?.textContent).toContain('20,000');
+  expect(first.textContent!.length).toBe(10_000);
+  expect(first.parentElement!.querySelector('.hfp-line__cut')?.textContent).toContain('10,000');
   view.region.focus();
   await view.key(view.region, { key: 'a', code: 'KeyA', ctrlKey: true });
   // A render after Select All reads the selection back from the cut row; it still reaches the line's end.
@@ -245,6 +249,7 @@ it('copies and drags a selection inside the mounted rows with its blank lines', 
   const drag = transferEvent('dragstart');
   await act(async () => { row(1).dispatchEvent(drag.event); });
   expect(drag.data['text/plain']).toBe(expected);
+  expect(drag.data['text/html']).toBeUndefined();
   view.unmount();
 });
 
@@ -255,6 +260,9 @@ it('shows the file again when a long file on a later part is rewritten shorter',
   expect(view.lines()).toContain(total);
   await view.rerender(numbered(20));
   expect(view.lines().slice(0, 3)).toEqual([1, 2, 3]);
+  // Grown past a part again, it stays on the first part.
+  await view.rerender('x\n'.repeat(total));
+  expect(view.lines()[0]).toBe(1);
   view.unmount();
 });
 

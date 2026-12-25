@@ -16,7 +16,7 @@ export const HYPER_FILE_PREVIEW_HIGHLIGHT_BYTES = 200_000;
  * A row draws at most this much of its line, and is no wider. Laying out one line of a megabyte (minified JSON, a
  * one-line export) blocks the window for seconds, worse when wrapped or right to left. Copy and Save take the whole line.
  */
-const MAX_LINE_CH = 20_000;
+const MAX_LINE_CH = 10_000;
 
 /** The start of a line a row draws, never splitting a surrogate pair. */
 function cutLine(text: string) {
@@ -150,6 +150,8 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     parts.set(positionKey, next);
     if (parts.size > 200) parts.delete(parts.keys().next().value!);
   };
+  // The kept part follows the clamp, so a file that grows again does not jump back to a part nobody chose.
+  useEffect(() => { if (partState !== part) setPart(part); });
   const first = part * HYPER_FILE_PREVIEW_PART_LINES;
   const count = Math.max(0, Math.min(HYPER_FILE_PREVIEW_PART_LINES, lines.length - first));
   const shown = useMemo(() => first === 0 && count === lines.length ? lines : lines.slice(first, first + count), [lines, first, count]);
@@ -267,13 +269,16 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     }
     hyperPaintFind(painted, currentRange);
     // The match itself is brought into view: down a long wrapped line, and across past the sticky line numbers.
+    // A match in the part of a cut line that is not drawn brings the line's cut note into view instead.
     if (pending) {
       revealed.current = { done: reveal, tries: 0 };
-      if (currentRange && scroll.current) {
+      const cutNote = () => root.querySelector(`[data-line="${hyperLineAt(starts, matches.starts[current]!) + 1}"]`)?.parentElement?.querySelector('.hfp-line__cut') ?? null;
+      const target = currentRange ?? (matches.starts[current] === undefined ? null : cutNote());
+      if (target && scroll.current) {
         // A scroll to the row still being reconciled would undo this one when the row's measured height arrives.
         virtual.cancelScroll();
         const view = scroll.current.getBoundingClientRect();
-        const box = currentRange.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
         const gutter = root.querySelector<HTMLElement>('.hfp-line__number')?.offsetWidth ?? 0;
         if (box.top < view.top || box.bottom > view.bottom) scroll.current.scrollTop += box.top - view.top - view.height / 3;
         if (box.left < view.left + gutter || box.right > view.right) scroll.current.scrollLeft += box.left - view.left - gutter - (view.width - gutter) / 3;
@@ -325,7 +330,10 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
   };
   const onDragStart = (event: DragEvent<HTMLDivElement>) => {
     const dragged = rows.current ? selection.copy(rows.current, text) : undefined;
-    if (dragged !== undefined) event.dataTransfer.setData('text/plain', dragged);
+    if (dragged === undefined) return;
+    event.dataTransfer.setData('text/plain', dragged);
+    // The browser's HTML of the selection has only the mounted rows and the drawn part of cut lines.
+    event.dataTransfer.clearData('text/html');
   };
   const cutNotice = tr('hyperBots.preview.lineCut', { namedArgs: { count: MAX_LINE_CH.toLocaleString(locale) } });
 
@@ -350,7 +358,7 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={() => { if (rows.current) selection.sync(rows.current, text); }}>
       <div ref={rows} className="hfp-source__lines" style={{ height: virtual.getTotalSize() + 16 }}>
-        {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement} className="hfp-line"
+        {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement} className={cn('hfp-line', shown[item.index]!.length > MAX_LINE_CH && 'is-cut')}
           style={{ transform: `translateY(${item.start + 8}px)` }}>
           <Line number={first + item.index + 1} text={shown[item.index]!} tokens={highlighted?.[first + item.index]} prose={prose} cutNotice={cutNotice} />
         </div>)}
