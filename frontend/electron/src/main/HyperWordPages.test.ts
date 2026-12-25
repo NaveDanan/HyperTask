@@ -97,6 +97,15 @@ describe('hyperWordPages', () => {
     expect(checked.findings.slice(0, 2).map(finding => finding.code)).toEqual(['page_border_lost', 'page_blank']);
   });
 
+  it('carries a draft\'s text off the page only while the edit of it still has text off the page', () => {
+    const off = { level: 'fault' as const, code: 'page_text_off', block: '', part: 'page 1', text: '', message: 'Text off.', value: '1' };
+    const draft = { ...clean, findings: [off] };
+    const still = { ...clean, findings: [{ ...off, level: 'unsure' as const, code: 'page_text_off_still' }] };
+    expect(hyperWordPageLosses(draft, still)).toEqual([off]);
+    expect(hyperWordPageLosses(draft, clean)).toEqual([]);
+    expect(hyperWordPageLosses(draft)).toEqual([]);
+  });
+
   it('puts the page faults in HyperTask\'s own reply text', async () => {
     const { bridge } = bridgeAnswering(() => ({ ok: true, data: lostDesign }));
     const review = await look(bridge);

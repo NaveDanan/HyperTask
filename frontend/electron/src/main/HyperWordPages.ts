@@ -110,9 +110,14 @@ const PAGE_FAULTS: Record<string, (page: string) => string> = {
 
 const LOSSES = new Set(['page_pictures_lost', 'page_colour_lost', 'page_fills_lost', 'page_border_lost']);
 
-/** The page faults of a draft's receipt that a later edit of the draft keeps: pictures, colours, fills or border lost. */
-export function hyperWordPageLosses(receipt: HyperWordReviewReceipt | undefined): HyperWordReviewFinding[] {
-  return (receipt?.findings ?? []).filter(finding => finding.level === 'fault' && LOSSES.has(finding.code));
+/**
+ * The page faults of a draft's receipt that a later edit of the draft keeps: pictures, colours, fills or border lost,
+ * and text off the page while the edit's own receipt (compared with the draft) says it is still off.
+ */
+export function hyperWordPageLosses(draft: HyperWordReviewReceipt | undefined, receipt?: unknown): HyperWordReviewFinding[] {
+  const findings = receipt && typeof receipt === 'object' && Array.isArray((receipt as HyperWordReviewReceipt).findings) ? (receipt as HyperWordReviewReceipt).findings : [];
+  const stillOff = findings.some(finding => finding.code === 'page_text_off_still');
+  return (draft?.findings ?? []).filter(finding => finding.level === 'fault' && (LOSSES.has(finding.code) || (stillOff && finding.code === 'page_text_off')));
 }
 
 /** A page fault in HyperTask's own English words (the renderer words the same codes in the owner's language). */

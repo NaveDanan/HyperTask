@@ -330,18 +330,34 @@ def hyper_word_compare_pages(
     source_blank = sum(page.blank for page in source)
     blank = [index + 1 for index, page in enumerate(result) if page.blank]
     if len(blank) > source_blank:
-        found.append(_finding("fault", "page_blank", f"Page {blank[0]} is blank.", page=blank[0]))
-    if not any(page.text_off for page in source):
-        off = [index + 1 for index, page in enumerate(result) if page.text_off]
-        if off:
+        # A blank page is named only when the original has none: else which one is new is not known. Past the pages
+        # measured, the original may have one more.
+        if source_blank or truncated:
             found.append(
                 _finding(
-                    "fault",
-                    "page_text_off",
-                    f"Text on page {off[0]} is placed off the page, where nobody can read it.",
-                    page=off[0],
+                    "unsure",
+                    "page_blank_more",
+                    f"It has {len(blank)} blank pages; the original has {source_blank}.",
+                    value=f"{len(blank)}/{source_blank}",
                 )
             )
+        else:
+            found.append(
+                _finding("fault", "page_blank", f"Page {blank[0]} is blank.", page=blank[0])
+            )
+    off = [index + 1 for index, page in enumerate(result) if page.text_off]
+    if off:
+        # Text off the page of the file it was made from is not this edit's fault, but is still there to be seen (a
+        # draft's fault then carries on, HyperWordPages).
+        new = not any(page.text_off for page in source)
+        found.append(
+            _finding(
+                "fault" if new else "unsure",
+                "page_text_off" if new else "page_text_off_still",
+                f"Text on page {off[0]} is placed off the page, where nobody can read it.",
+                page=off[0],
+            )
+        )
 
     if result_total >= source_total + 2 and result_total > source_total * 1.5:
         found.append(

@@ -59,7 +59,7 @@ def _letter(
     border: bool = True,
     mirrored: bool = False,
     size=letter,
-    blank_after: int | None = None,
+    blank_after: tuple[int, ...] = (),
     off_page: bool = False,
 ) -> Path:
     width, height = size
@@ -96,7 +96,7 @@ def _letter(
         if off_page and number == 1:
             canvas.drawString(60, -40, "This closing line sits below the bottom of the page.")
         canvas.showPage()
-        if blank_after == number:
+        if number in blank_after:
             canvas.showPage()
     canvas.save()
     return path
@@ -169,7 +169,7 @@ def test_a_lost_border_alone_is_a_fault(tmp_path):
 
 def test_a_blank_page_is_a_fault(tmp_path):
     source = _letter(tmp_path / "source.pdf", pages_count=2)
-    findings = _compare(source, _letter(tmp_path / "result.pdf", pages_count=2, blank_after=1))
+    findings = _compare(source, _letter(tmp_path / "result.pdf", pages_count=2, blank_after=(1,)))
     assert _codes(findings) == [("fault", "page_blank")]
     assert findings[0]["page"] == 2
 
@@ -392,3 +392,27 @@ def test_a_design_only_on_a_page_the_shorter_text_no_longer_reaches_is_only_unsu
     result = _plain(tmp_path / "result.pdf", [[*ENGLISH * 3, "Kind regards,"]])
     findings = _compare(tmp_path / "source.pdf", result)
     assert findings and {finding["level"] for finding in findings} == {"unsure"}
+
+
+def test_with_a_blank_page_in_the_original_a_new_one_is_counted_not_named(tmp_path):
+    source = _letter(tmp_path / "source.pdf", pages_count=3, blank_after=(1,))
+    result = _letter(tmp_path / "result.pdf", pages_count=3, blank_after=(1, 2))
+    findings = _compare(source, result)
+    assert _codes(findings) == [("unsure", "page_blank_more")]
+    assert findings[0]["value"] == "2/1"
+
+
+def test_a_blank_page_when_pages_were_left_unmeasured_is_only_unsure(tmp_path):
+    source, _ = hyper_word_pdf_pages(_letter(tmp_path / "source.pdf", pages_count=2))
+    result, _ = hyper_word_pdf_pages(
+        _letter(tmp_path / "result.pdf", pages_count=2, blank_after=(1,))
+    )
+    findings = hyper_word_compare_pages(source, result, source_total=41, result_total=3)
+    assert ("unsure", "page_blank_more") in _codes(findings)
+    assert "fault" not in {finding["level"] for finding in findings}
+
+
+def test_text_still_off_the_page_of_its_draft_is_said_so(tmp_path):
+    source = _letter(tmp_path / "source.pdf", off_page=True)
+    findings = _compare(source, _letter(tmp_path / "result.pdf", off_page=True))
+    assert _codes(findings) == [("unsure", "page_text_off_still")]
