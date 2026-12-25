@@ -139,6 +139,8 @@ const NEGATED = new RegExp(String.raw`(?:\b(?:do\s+not|does\s+not|don['’]?t|do
 const KEEP_DESIGN_NEGATED = new Set([KEEP_DESIGN[2], KEEP_DESIGN[8]]);
 /** NEW_DOCUMENT patterns that are themselves negations ("don't keep the design"). */
 const NEW_DOCUMENT_NEGATED = new Set([NEW_DOCUMENT[2]]);
+/** "A new design", "a different, cleaner layout": a new look, which NEW_DOCUMENT[0] matches beside new files. */
+const NEW_LOOK = /\b(?:brand[-\s]new|new|fresh|different)\b(?:[\s,]+(?:and\s+)?[\w-]+){0,3}?\s+(?:design|layout|look)\b/i;
 /** NEW_DOCUMENT patterns that name a new or separate file (which may be another deliverable), not a new look. */
 const NEW_FILE = new Set([NEW_DOCUMENT[0], NEW_DOCUMENT[3]]);
 
@@ -174,7 +176,7 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   const asksNew = (pattern: RegExp) => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' '));
   const separate = NEW_DOCUMENT.some(asksNew);
   // "From scratch", "don't keep the design", "a new design": the owner gave up the file's look, whatever else they ask.
-  const newLook = NEW_DOCUMENT.some(pattern => !NEW_FILE.has(pattern) && asksNew(pattern));
+  const newLook = NEW_DOCUMENT.some(pattern => !NEW_FILE.has(pattern) && asksNew(pattern)) || NEW_LOOK.test(affirmed);
   const newDocument = newOutput || separate;
   // A request that names another Word file and never the attached one ("Update the address in newsletter.docx") is
   // about that file. Not when the name is the one the owner gives the result ("call it Yael.docx"), nor when the request

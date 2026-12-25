@@ -159,6 +159,8 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
     for (const request of [
       'Translate the attached letter into Hebrew. Don\'t keep the design, make a new document instead. List the changes.',
       'Translate the attached letter into Hebrew from scratch and write a summary of the changes.',
+      // From the PR review: a new design is a new look too.
+      'Translate the attached letter into Hebrew with a new design and list the changes.',
     ]) expect({ request, editInPlace: hyperBotWordIntent(request).editInPlace }).toEqual({ request, editInPlace: false });
   });
 
