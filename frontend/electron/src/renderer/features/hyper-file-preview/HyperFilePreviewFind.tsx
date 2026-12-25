@@ -14,8 +14,8 @@ export const HYPER_FIND_HIGHLIGHT_CURRENT = 'hyper-preview-find-current';
  * Ctrl+F (Cmd+F on macOS). Matched by the physical key as well as the character, so it also works
  * with a Hebrew layout, where the F key types "כ".
  */
-export function hyperIsFindShortcut(event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'key' | 'code'>) {
-  return (event.ctrlKey || event.metaKey) && !event.altKey && (event.code === 'KeyF' || event.key.toLowerCase() === 'f');
+export function hyperIsFindShortcut(event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>) {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyF' || event.key.toLowerCase() === 'f');
 }
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -157,6 +157,8 @@ function readCell(text: string, start: number, end: number, max: number) {
         }
       }
       cell += char;
+      // Past the cut nothing more is shown, so a huge quoted cell is not decoded whole.
+      if (cell.length > max) break;
     }
   }
   if (cell.length <= max) return cell;

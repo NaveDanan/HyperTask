@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
 import { useI18nStore, useTr } from '@/i18n';
 import { textDirection } from '@/lib/HyperTextDirection';
 import { HyperFilePreviewNotice } from './HyperFilePreviewChrome';
@@ -8,7 +8,8 @@ import { useHyperPreviewScroll } from './HyperFilePreviewScroll';
 
 // About a million 28px rows fit under Chromium's ~33 million pixel limit on a scroll height; that is a 16 MB file of
 // rows longer than 16 characters. Cells are read only when shown, so a long cell costs nothing until then.
-const LIMITS = { maxRows: 1_000_000, maxColumns: 200, maxCellLength: 20_000 };
+/** 750,000 rows of 28px, plus what wrapped cells add, stay under the ~33 million pixels Chromium can scroll. */
+const LIMITS = { maxRows: 750_000, maxColumns: 200, maxCellLength: 20_000 };
 const ROW_HEIGHT = 28;
 const SAMPLE_ROWS = 200;
 /** Measured row heights by preview, so a tab opened again puts rows where they were. */
@@ -43,6 +44,7 @@ export default function HyperFilePreviewTable({ text, delimiter, label, position
     return [numbers, ...hyperTableColumnWidths(sample, columns).map(width => width + 'ch')].join(' ');
   }, [index, columns]);
   const scroll = useRef<HTMLDivElement>(null);
+  const selectedAll = useRef(false);
   const key = positionKey && positionKey + ':table';
   const saved = key ? measuredRows.get(key) : undefined;
   const virtual = useVirtualizer({
@@ -50,11 +52,14 @@ export default function HyperFilePreviewTable({ text, delimiter, label, position
     getScrollElement: () => scroll.current,
     estimateSize: row => saved?.get(row) ?? ROW_HEIGHT,
     overscan: 12,
+    // A row not laid out (a hidden panel) measures 0, which would mount every row; it keeps its estimate instead.
+    measureElement: (element, entry, instance) => measureElement(element, entry, instance) || ROW_HEIGHT,
   });
   useEffect(() => () => {
     if (!key) return;
     measuredRows.delete(key);
-    measuredRows.set(key, new Map(virtual.itemSizeCache));
+    // The virtualizer keeps only sizes that differ from the estimate, so the earlier ones are merged in.
+    measuredRows.set(key, new Map([...(saved ?? []), ...virtual.itemSizeCache]));
     while (measuredRows.size > MAX_MEASURED) measuredRows.delete(measuredRows.keys().next().value!);
   }, [key, virtual]);
   useHyperPreviewScroll(scroll, key, index.rows > 0);
@@ -72,7 +77,21 @@ export default function HyperFilePreviewTable({ text, delimiter, label, position
       {plural('hyperBots.preview.tableColumns', columns, { namedArgs: { count: format.format(columns) } })}
     </div>
     {index.truncated && <HyperFilePreviewNotice>{tr('hyperBots.preview.tableTruncated', { namedArgs: { rows: format.format(LIMITS.maxRows), columns: format.format(LIMITS.maxColumns) } })}</HyperFilePreviewNotice>}
-    <div ref={scroll} className="hfp-table" dir={direction} role="table" aria-label={label} aria-rowcount={index.rows} tabIndex={0}>
+    <div ref={scroll} className="hfp-table" dir={direction} role="table" aria-label={label} aria-rowcount={index.rows} tabIndex={0}
+      onPointerDown={() => { selectedAll.current = false; }}
+      onKeyDown={event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !(event.code === 'KeyA' || event.key.toLowerCase() === 'a') || event.target !== scroll.current) return;
+        // Select All takes the whole file, not only the rows now mounted (or the page around the table).
+        event.preventDefault();
+        selectedAll.current = true;
+        const content = scroll.current.firstElementChild;
+        if (content) document.getSelection()?.setBaseAndExtent(content, 0, content, content.childNodes.length);
+      }}
+      onCopy={event => {
+        if (!selectedAll.current || document.getSelection()?.isCollapsed !== false) return;
+        event.clipboardData.setData('text/plain', text);
+        event.preventDefault();
+      }}>
       <div className="hfp-table__content">
         <div className="hfp-table__row hfp-table__head" role="row" aria-rowindex={1} style={{ gridTemplateColumns: template }}>
           <span className="hfp-table__index" aria-hidden="true" />

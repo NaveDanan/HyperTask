@@ -108,3 +108,18 @@ it('indexes a 16 MB CSV whole, reading each cell as the old parser did', () => {
   expect(hyperParseDelimited('ab😀c\n', ',', { maxRows: 5, maxColumns: 5, maxCellLength: 3 })).toEqual({ rows: [['ab']], truncated: true });
   expect(hyperParseDelimited('a,"open\n', ',')).toEqual({ rows: [['a', 'open\n']], truncated: true });
 });
+
+it('copies the whole file after Select All, although only some rows are mounted', async () => {
+  const text = 'id,name\n' + Array.from({ length: 2_000 }, (_, index) => `${index},row ${index}`).join('\n') + '\n';
+  const view = await render(text);
+  const table = view.container.querySelector<HTMLElement>('.hfp-table')!;
+  expect(view.container.querySelectorAll('.hfp-table__body [role=row]').length).toBeLessThan(200);
+  table.focus();
+  await act(async () => { table.dispatchEvent(new KeyboardEvent('keydown', { key: 'ש', code: 'KeyA', ctrlKey: true, bubbles: true, cancelable: true })); });
+  let copied: string | undefined;
+  const event = new Event('copy', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { setData: (_type: string, value: string) => { copied = value; } } });
+  await act(async () => { table.querySelector('[role=cell]')!.dispatchEvent(event); });
+  expect(copied).toBe(text);
+  view.unmount();
+});

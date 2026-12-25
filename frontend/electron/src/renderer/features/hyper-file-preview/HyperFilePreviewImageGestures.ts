@@ -50,6 +50,18 @@ export function useHyperImageGestures(viewport: RefObject<HTMLDivElement | null>
         if (event.clientX - bounds.left >= node.clientWidth || event.clientY - bounds.top >= node.clientHeight) return;
         drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: node.scrollLeft, top: node.scrollTop, moved: false };
         setDragging(true);
+        // Before the pointer is captured, a release outside the pane never reaches it; the window still ends the press.
+        const pointerId = event.pointerId;
+        const release = (up: globalThis.PointerEvent) => {
+          if (up.pointerId !== pointerId) return;
+          window.removeEventListener('pointerup', release);
+          window.removeEventListener('pointercancel', release);
+          if (drag.current?.pointerId !== pointerId) return;
+          drag.current = null;
+          setDragging(false);
+        };
+        window.addEventListener('pointerup', release);
+        window.addEventListener('pointercancel', release);
       },
       onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
         const current = drag.current;

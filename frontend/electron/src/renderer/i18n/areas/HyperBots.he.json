@@ -1507,6 +1507,10 @@
       "findClose": "סגירת החיפוש (Escape)",
       "findNone": "אין תוצאות",
       "findMany": "{count}+",
+      "linesPart": "שורות {range} מתוך {total}",
+      "previousPart": "השורות הקודמות",
+      "nextPart": "השורות הבאות",
+      "markdownTruncated": "התצוגה המעוצבת מוגבלת ל-1MB הראשון. הצג את המקור כדי לקרוא את כל הקובץ.",
       "tableTruncated": "התצוגה המקדימה מוגבלת ל-{rows} שורות ול-{columns} עמודות. שמור את הקובץ כדי לראות אותו במלואו.",
       "tableRows": {
         "one": "שורה אחת",

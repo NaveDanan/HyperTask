@@ -152,6 +152,8 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
   const markdown = <Streamdown
     plugins={{ code }}
+    // A document is parsed whole, so heading ids are unique across it; chat keeps streaming.
+    mode={fragmentLinks ? 'static' : undefined}
     translations={hyperMarkdownTranslations(tr)}
     rehypePlugins={fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined}
     skipHtml

@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { HYPER_FIND_HIGHLIGHT, HYPER_FIND_HIGHLIGHT_CURRENT, hyperFindMatches, hyperIsFindShortcut } from './HyperFilePreviewFind';
-import HyperFilePreviewSource, { hyperSourceLines } from './HyperFilePreviewSource';
+import HyperFilePreviewSource, { HYPER_FILE_PREVIEW_PART_LINES, hyperSourceLines } from './HyperFilePreviewSource';
 
 const css = readFileSync('src/renderer/features/hyper-file-preview/HyperFilePreview.css', 'utf8');
 const highlights = new Map<string, { ranges: Range[] }>();
@@ -134,8 +134,9 @@ it('matches find case-insensitively with exact offsets, and caps the count', () 
   expect(hyperFindMatches('aXa xa', 'xa')).toEqual({ starts: [1, 4], ends: [3, 6], capped: false });
   expect(hyperFindMatches('a.b a+b', '.')).toEqual({ starts: [1], ends: [2], capped: false });
   expect(hyperFindMatches('aaaa', 'a', 2).capped).toBe(true);
-  expect(hyperIsFindShortcut({ ctrlKey: true, metaKey: false, altKey: false, key: 'כ', code: 'KeyF' })).toBe(true);
-  expect(hyperIsFindShortcut({ ctrlKey: true, metaKey: false, altKey: true, key: 'f', code: 'KeyF' })).toBe(false);
+  expect(hyperIsFindShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: 'כ', code: 'KeyF' })).toBe(true);
+  expect(hyperIsFindShortcut({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: true, key: 'F', code: 'KeyF' })).toBe(false);
+  expect(hyperIsFindShortcut({ ctrlKey: true, metaKey: false, altKey: true, shiftKey: false, key: 'f', code: 'KeyF' })).toBe(false);
 });
 
 it('lets source text be selected although the app body is unselectable, but not the line numbers', () => {
@@ -164,4 +165,40 @@ it('comes back to the same place after switching to another tab and back', async
   // The rows at the kept place are the ones mounted, not the first lines.
   expect(Number(again.container.querySelector<HTMLElement>('[data-line]')!.dataset.line)).toBeGreaterThan(1_900);
   again.unmount();
+});
+
+it('shows a file of more lines than the browser can scroll in parts, and find moves to the part of its match', async () => {
+  const total = HYPER_FILE_PREVIEW_PART_LINES + 10;
+  const view = await render('x\n'.repeat(total - 1) + 'needle\n');
+  expect(view.container.querySelector('.hfp-source-parts')?.textContent?.replace(/[\u2066\u2069]/g, '')).toContain(`Lines 1–${HYPER_FILE_PREVIEW_PART_LINES.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`);
+  await view.key(view.region, { key: 'f', code: 'KeyF', ctrlKey: true });
+  await view.type('needle');
+  await act(async () => { view.container.querySelector('.hfp-source')!.dispatchEvent(new Event('scroll')); });
+  expect(view.count()).toBe('1/1');
+  expect(view.container.querySelector('.hfp-source-parts')?.textContent?.replace(/[\u2066\u2069]/g, '')).toContain(`${(HYPER_FILE_PREVIEW_PART_LINES + 1).toLocaleString('en-US')}–${total.toLocaleString('en-US')}`);
+  expect(view.lines()).toContain(total);
+  view.unmount();
+});
+
+it('closes find, not the panel, on Escape after a click on a find button', async () => {
+  const view = await render(numbered(10));
+  await view.key(view.region, { key: 'f', code: 'KeyF', ctrlKey: true });
+  const next = view.container.querySelector<HTMLButtonElement>('.hfp-find button')!;
+  next.focus();
+  const outer = vi.fn();
+  document.addEventListener('keydown', outer);
+  await view.key(next, { key: 'Escape' });
+  document.removeEventListener('keydown', outer);
+  expect(outer).not.toHaveBeenCalled();
+  expect(view.input()).toBeNull();
+  view.unmount();
+});
+
+it('keeps highlighted code on its own lines when a line ends in a lone carriage return', async () => {
+  const view = await render('const a = 1;\rconst b = 2;\n', 'mixed.js');
+  // shiki loads on first use.
+  for (let tries = 0; tries < 100 && !view.container.querySelector('.hfp-line__text span[style]'); tries++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(view.container.querySelector('.hfp-line__text span[style]')).not.toBeNull();
+  expect([...view.container.querySelectorAll('[data-line]')].map(line => line.textContent)).toEqual(['const a = 1;', 'const b = 2;']);
+  view.unmount();
 });

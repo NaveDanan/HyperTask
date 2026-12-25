@@ -1489,6 +1489,10 @@
       "findClose": "Close find (Escape)",
       "findNone": "No results",
       "findMany": "{count}+",
+      "linesPart": "Lines {range} of {total}",
+      "previousPart": "Previous lines",
+      "nextPart": "Next lines",
+      "markdownTruncated": "Rendered view limited to the first 1 MB. Show the source to read the whole file.",
       "tableTruncated": "Preview limited to {rows} rows and {columns} columns. Save the file to see it in full.",
       "tableRows": {
         "one": "{count} row",

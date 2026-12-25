@@ -90,3 +90,18 @@ it('shows the Excel sheet scrollbars with the sheet’s own light thumb, over th
   const sheet = readFileSync('src/renderer/features/hyper-file-preview/office/HyperOfficeSpreadsheet.tsx', 'utf8');
   expect(sheet).toMatch(/className="hfp-office-sheet [^"]*\[--app-scrollbar-thumb:/);
 });
+
+it('renders only the first 1 MB of a very large Markdown file, and says so', async () => {
+  const text = '# Top\n\n' + 'word '.repeat(300_000) + '\n\n# Beyond the cut\n';
+  const view = await mount(createElement(HyperFilePreviewMarkdown, { text, label: 'big.md' }));
+  expect(view.container.querySelector('.hfp-notice')).not.toBeNull();
+  expect(view.container.textContent).toContain('Top');
+  expect(view.container.textContent).not.toContain('Beyond the cut');
+  view.unmount();
+});
+
+it('gives repeated headings their own ids, so a link to the second one works', async () => {
+  const view = await mount(createElement(HyperFilePreviewMarkdown, { text: '## Intro\n\none\n\n## Intro\n\ntwo\n', label: 'twice.md' }));
+  expect([...view.container.querySelectorAll('h2')].map(heading => heading.id)).toEqual(['user-content-intro', 'user-content-intro-1']);
+  view.unmount();
+});
