@@ -76,6 +76,13 @@ it('shows the active text file with line numbers, its size, and copy, save, open
   expect(byLabel(root, 'Copy contents')).not.toBeNull();
 });
 
+it('offers to open a copy only for files that open as a copy; code shows in its folder instead', async () => {
+  const api = fakeApi({ 'main.ts': 'const a = 1;\n' });
+  const root = await mount(['main.ts'], api);
+  expect(byLabel(root, 'Open a copy in default app')).toBeNull();
+  expect(byLabel(root, 'Show in folder')).not.toBeNull();
+});
+
 it('shows a clear fallback with Open for a type without a renderer', async () => {
   const api = fakeApi({ 'b.zip': 'PK' });
   const root = await mount(['b.zip'], api);

@@ -6,6 +6,7 @@ import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsEvent, type HyperBotsSnapsho
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import { HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import { HyperBotsView, type HyperBotActions } from './HyperBotScreen';
+import { hyperRunTabShortcut } from '../home/HyperTabShortcuts';
 import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as A, useHyperFilePreviewStore } from '../hyper-file-preview/HyperFilePreviewStore';
 
 const snapshot: HyperBotsSnapshot = {
@@ -122,4 +123,28 @@ it('reads the shown file again after a bot finishes a tool step, a run or an app
   await settle(20);
   expect(api.readFile.mock.calls.length).toBe(reads + 1);
   expect(root.querySelector('.hfp-line__text')?.textContent).toBe('while hidden');
+  reads += 1;
+  // Hidden during the delay: the read waits as well.
+  text = 'hidden during the delay';
+  emit({ type: 'run', roomId: 'ops', runId: 'r', status: 'done' });
+  act(() => useHyperFilePreviewStore.getState().update('u:ops', current => A.setOpen(current, false)));
+  await settle(80);
+  expect(api.readFile.mock.calls.length).toBe(reads);
+  act(() => useHyperFilePreviewStore.getState().update('u:ops', current => A.setOpen(current, true)));
+  await settle(20);
+  expect(api.readFile.mock.calls.length).toBe(reads + 1);
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('hidden during the delay');
+});
+
+it('closing the last tab of the sheet with Ctrl+W puts focus in the message box', async () => {
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  onTestFinished(() => rects.mockRestore());
+  const root = await mount();
+  share(600);
+  await settle();
+  expect(root.querySelector('.hfp-panel')!.contains(document.activeElement)).toBe(true);
+  await act(async () => { hyperRunTabShortcut('close'); });
+  await settle();
+  expect(root.querySelector('[data-hfp-toggle]')).toBeNull();
+  expect(document.activeElement?.getAttribute('data-testid')).toBe('composer-editor');
 });

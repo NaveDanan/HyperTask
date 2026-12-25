@@ -2,7 +2,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronRight, Code2, Copy, Download, Eye, ExternalLink, FolderOpen, RefreshCw, Table2, WrapText } from 'lucide-react';
 import { toast } from 'sonner';
-import { HYPER_BOT_FILE_GONE, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
+import { HYPER_BOT_FILE_GONE, hyperBotLaunchesCopy, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { HyperBotsApi } from '@shared/HyperBots';
 import type { IpcResult } from '@shared/api';
 import { useI18nStore, useTr } from '@/i18n';
@@ -203,7 +203,8 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
         <RefreshCw className={cn('size-3.5', reading && file !== null && 'animate-spin')} />
       </HyperFilePreviewAction>
       <HyperFilePreviewAction label={busy === 'save' ? tr('hyperBots.preview.saving') : tr('hyperBots.preview.save')} disabled={!!busy} onPress={save}><Download className="size-3.5" /></HyperFilePreviewAction>
-      <HyperFilePreviewAction label={tr('hyperBots.preview.openDefault')} disabled={!!busy} onPress={launch}><ExternalLink className="size-3.5" /></HyperFilePreviewAction>
+      {/* Scripts, code and other types only show in their folder, which Show in folder already does. */}
+      {hyperBotLaunchesCopy(name) && <HyperFilePreviewAction label={tr('hyperBots.preview.openDefault')} disabled={!!busy} onPress={launch}><ExternalLink className="size-3.5" /></HyperFilePreviewAction>}
       <HyperFilePreviewAction label={tr('hyperBots.preview.reveal')} disabled={!!busy} onPress={reveal}><FolderOpen className="size-3.5" /></HyperFilePreviewAction>
     </div>
     {file?.ok && file.changed && <HyperFilePreviewNotice>{tr('hyperBots.preview.changedSinceReply')}</HyperFilePreviewNotice>}

@@ -15,6 +15,11 @@ export const HYPER_BOT_FILE_ACCEPT = [...imageExtensions, ...documentExtensions,
 export const hyperBotFileExtension = (name: string) => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
 export const hyperBotIsTextFile = (name: string) => textExtensions.includes(hyperBotFileExtension(name));
 export const hyperBotSupportsUpload = (name: string) => hyperBotIsTextFile(name) || [...imageExtensions, ...documentExtensions].includes(hyperBotFileExtension(name));
+/** Plain text that opens in its default app; other text (scripts and code, which may run) is shown in its folder. */
+export const HYPER_BOT_LAUNCHABLE_TEXT: ReadonlySet<string> = new Set(['txt', 'md', 'csv', 'log']);
+/** Whether "open in default app" opens a temporary copy of this file; otherwise the file is shown in its folder. */
+export const hyperBotLaunchesCopy = (name: string) =>
+  hyperBotSupportsUpload(name) && (!hyperBotIsTextFile(name) || HYPER_BOT_LAUNCHABLE_TEXT.has(hyperBotFileExtension(name)));
 
 export const HyperBotFileName = z.string().min(1).max(160).refine(name =>
   name === name.trim() && !name.startsWith('.') && !name.endsWith('.') &&

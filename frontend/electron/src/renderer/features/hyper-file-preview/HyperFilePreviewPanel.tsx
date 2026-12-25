@@ -41,13 +41,20 @@ const focusables = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>
 /** Shown on screen: a Hyper-Bot app tab in the background is kept mounted but hidden. */
 const shown = (node: HTMLElement | null) => !!node?.isConnected && (typeof node.checkVisibility !== 'function' || node.checkVisibility());
 
-/** Focus goes back where it came from when the panel hides, else to the panel toggle. */
+/**
+ * Focus goes back where it came from when the panel hides, else to the panel toggle, else (the last tab closed, so the
+ * toggle is gone) to the chat's message box.
+ */
 function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
-  if (origin?.isConnected && !host.contains(origin)) {
-    origin.focus({ preventScroll: true });
-    if (document.activeElement === origin) return;
+  const candidates = [
+    origin?.isConnected && !host.contains(origin) ? origin : null,
+    document.querySelector<HTMLElement>('[data-hfp-toggle]'),
+    (host.parentElement ?? document).querySelector<HTMLElement>('[data-testid="composer-editor"]'),
+  ];
+  for (const candidate of candidates) {
+    candidate?.focus({ preventScroll: true });
+    if (candidate && document.activeElement === candidate) return;
   }
-  document.querySelector<HTMLElement>('[data-hfp-toggle]')?.focus();
 }
 
 export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, measureRow, update, refreshKey }: HyperFilePreviewPanelProps) {

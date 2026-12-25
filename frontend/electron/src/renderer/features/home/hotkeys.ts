@@ -8,6 +8,8 @@ import { hyperRunTabShortcut } from './HyperTabShortcuts';
 import { createNewPage, openSettings, renameSelectedView, switchToNextSpace, toggleCommandPalette } from './notifiers';
 
 const isMac = navigator.userAgent.includes('Mac');
+/** A Latin letter: the layout's own shortcut letter, whatever key it sits on. */
+const latin = (key: string) => /^[a-z]$/i.test(key);
 
 function scale(next: number) {
   const value = Math.round(Math.min(2, Math.max(0.5, next)) * 100) / 100;
@@ -33,14 +35,15 @@ export function useHomeHotKeys() {
       } else if (event.shiftKey && key.toLowerCase() === 'l') {
         const dark = effectiveBrightness(useAppearanceStore.getState()) === 'dark';
         void appearanceActions.setThemeMode(dark ? ThemeModePB.Light : ThemeModePB.Dark);
-      } else if ((key.toLowerCase() === 'w' || event.code === 'KeyW') && !event.shiftKey) {
+      } else if ((key.toLowerCase() === 'w' || (event.code === 'KeyW' && !latin(key))) && !event.shiftKey) {
         // A page with its own tabs (the Hyper-Bot file preview) closes its active tab first, by the key's position too
-        // (a Hebrew layout). The app tab still closes only for the letter W, as before.
+        // in a non-Latin layout (Hebrew); a Latin layout keeps its own letter there (Ctrl+Z on AZERTY). The app tab still
+        // closes only for the letter W, as before.
         if (!hyperRunTabShortcut('close')) {
           if (key.toLowerCase() === 'w') tabsActions.closeCurrentTab();
           else handled = false;
         }
-      } else if (event.shiftKey && (key.toLowerCase() === 't' || event.code === 'KeyT')) {
+      } else if (event.shiftKey && (key.toLowerCase() === 't' || (event.code === 'KeyT' && !latin(key)))) {
         handled = hyperRunTabShortcut('reopen');
       } else if (key === 'PageUp') {
         tabsActions.selectTab(useTabsStore.getState().currentIndex - 1);

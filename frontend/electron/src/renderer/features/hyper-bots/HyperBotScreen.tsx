@@ -77,6 +77,9 @@ export function HyperBotScreen({ userId }: { userId: string }) {
 export function HyperBotsView({ state, outbox, actions, userId }: { state: HyperBotsViewState; outbox: HyperBotsOutbox; actions: HyperBotActions; userId?: string }) {
   const { tr } = useTr();
   const root = useRef<HTMLDivElement>(null);
+  // Reads a file change that waited while the preview was hidden; the screen's size observer calls it when the screen is
+  // shown again (a background app tab is not laid out).
+  const flushHiddenChange = useRef(() => {});
   const [detailsOpen, setDetailsOpen] = useState(() => sessionDetailsOpen ?? (typeof window === 'undefined' || window.innerWidth >= 1100));
   const chromePanel = useHyperChromePanel(330, !!state.snapshot);
   const [modal, setModal] = useState<'create' | 'group' | 'settings' | 'personalization' | 'files' | 'vault' | null>(null);
@@ -91,6 +94,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
       // A removed element reports a width of 0.
       if (!width) return;
       setRowWidth(width - (root.current ? inlineSidebarWidth(root.current) : 0));
+      flushHiddenChange.current();
       if (sessionDetailsOpen === undefined) setDetailsOpen(width >= 1100);
     });
     observer.observe(root.current); return () => observer.disconnect();
@@ -121,24 +125,34 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   // T3 Code reads an open file again after each workspace change. Any room counts (bots share project files). A burst
   // is read once, at most 250 ms after it starts; while the panel is hidden the read waits until it is shown.
   const [filesChanged, setFilesChanged] = useState(0);
-  const previewShown = useRef(panel.open);
-  previewShown.current = panel.open;
+  const previewOpenNow = useRef(panel.open);
+  previewOpenNow.current = panel.open;
   const changedWhileHidden = useRef(false);
+  /** The preview is open and its app tab is the one on show. */
+  const previewShown = () => previewOpenNow.current && !(root.current && typeof root.current.checkVisibility === 'function' && !root.current.checkVisibility());
+  const readChange = () => {
+    if (previewShown()) setFilesChanged(value => value + 1);
+    else changedWhileHidden.current = true;
+  };
+  const flushChange = () => {
+    if (!changedWhileHidden.current || !previewShown()) return;
+    changedWhileHidden.current = false;
+    setFilesChanged(value => value + 1);
+  };
+  flushHiddenChange.current = flushChange;
+  const readChangeRef = useRef(readChange);
+  readChangeRef.current = readChange;
   useEffect(() => {
     if (!hasTabs || typeof previewApi?.onEvent !== 'function') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = previewApi.onEvent(event => {
       if (!hyperBotFilesMayHaveChanged(event)) return;
-      if (!previewShown.current) { changedWhileHidden.current = true; return; }
-      timer ??= setTimeout(() => { timer = undefined; setFilesChanged(value => value + 1); }, 250);
+      // Hidden by the time the delay ends, the read waits too.
+      timer ??= setTimeout(() => { timer = undefined; readChangeRef.current(); }, 250);
     });
     return () => { clearTimeout(timer); off(); };
   }, [hasTabs, previewApi]);
-  useEffect(() => {
-    if (!panel.open || !changedWhileHidden.current) return;
-    changedWhileHidden.current = false;
-    setFilesChanged(value => value + 1);
-  }, [panel.open]);
+  useEffect(() => { if (panel.open) flushHiddenChange.current(); }, [panel.open]);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
   if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw className={state.phase === 'opening' ? 'animate-spin' : undefined} />{tr('hyperBots.common.refresh')}</Button></div></div>;
