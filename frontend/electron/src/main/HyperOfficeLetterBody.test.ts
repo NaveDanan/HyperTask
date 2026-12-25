@@ -17,6 +17,12 @@ describe('the body of a template letter', () => {
     expect(hyperOfficeAsksForMessage('כתוב לה מכתב להודות לה על הביקור.')).toBe(true);
     expect(hyperOfficeAsksForMessage('Make a new Word letter about the same partnership for Ada Moss. Thank you!')).toBe(false);
     expect(hyperOfficeAsksForMessage('Thank her for the visit, but keep the text of the body.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Write a thank you letter to Noa.')).toBe(true);
+    expect(hyperOfficeAsksForMessage('כתוב מכתב תודה לנועה.')).toBe(true);
+    expect(hyperOfficeAsksForMessage('Use the same letter template to invite her.')).toBe(true);
+    // A noun or a file name is not a message.
+    expect(hyperOfficeAsksForMessage('Just fill in the recipient information and keep everything else as it is.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Fill Invitation.docx for Ada Moss.')).toBe(false);
   });
 
   it('knows a draft that says the sample again in other words', () => {

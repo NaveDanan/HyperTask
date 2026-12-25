@@ -710,6 +710,20 @@ describe('a template fill writes only the blanks',()=>{
   expect(asked).toEqual(['fill']);
   expect(edits?.[0]).toEqual({id:'g1',text:'Dear Mia Stone,'});
  });
+ it('checks the composed letter for the owner\'s values and message, corrects once and names what is still missing',async()=>{
+  const fits:Array<Record<string,unknown>>=[];
+  const first=[{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'}];
+  const complete=vi.fn<Complete>(async(system,user)=>{
+   if(system.includes('Fit the complete draft')){fits.push(JSON.parse(user));return JSON.stringify({edits:fits.length===1?first:[...first,{id:'g7',text:'555-0199'}]});}
+   return JSON.stringify({complete:true,issues:[]});
+  });
+  const {result}=await run('Make the garden letter for Mia Stone, signed by Noa Levin, 4 Elm Street, York, phone 555-0199. Thank her for her order this spring.',complete,JSON.stringify({title:'Letter',blocks:[{text:'A thank-you letter'}]}));
+  expect(fits).toHaveLength(2);
+  expect(fits[1].feedback).toMatchObject({missingOwnerValues:['555-0199'],stillSampleText:['g2']});
+  expect(result.missing_values).toBeUndefined();
+  expect(result.sample_text_left).toEqual([{id:'g2',text:'Thank you for choosing our garden service this spring.'}]);
+  expect(String(result.summary)).toContain('still holds the template\'s sample text in g2');
+ });
  it('keeps a blank the owner\'s quoted pair filled and asks only for the blank left on that line',async()=>{
   const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['York'],g7:['555-0199']}]);
   const {edits}=await run(request+' Just fill "STREET ADDRESS" with "4 Elm Street" and keep everything else as it is.',complete);
@@ -794,6 +808,13 @@ describe('a template fill puts each owner value in its own block (s4-en-reuse, s
   expect(result.missing_values).toEqual(['8 Cedar Lane','89501']);
   expect(String(result.summary)).toContain('not in the file: "8 Cedar Lane", "89501"');
  });
+ it('keeps listing a line still unfilled after the address correction moved another value',async()=>{
+  const {s3:_s3,...withoutCity}=right;
+  const ask=request+' Fill "STATE AND ZIP CODE" with "OR 97301".';
+  const {result,line}=await run(ask,[{...withoutCity,s10:['41 Birch Road','Salem','OR 97301']},{},{s10:['8 Cedar Lane','Reno','NV 89501']}]);
+  expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
+  expect((result.unfilled_blanks as Array<{id:string}>).map(blank=>blank.id)).toEqual(['s3']);
+ });
  it('raises nothing for numbers and names that are not meant to be in the letter',async()=>{
   const ask=request.replace('Just fill','Make it like the 2025 letter (Partnership-2025.docx, 2 pages), with 775-555-0177 instead of the old 775-555-0100. Just fill');
   const {result,complete}=await run(ask,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
@@ -806,7 +827,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  // Recorded 2026-12-25: a saved letter that repeats on three pages kept its sample body ("this is where you write the
  // letter body", fonts, colours) under a correct name, address and date; the one paragraph chosen was paraphrased.
  const S1='This is where the body of your letter goes. To change any detail, select the text and start typing.';
- const S2='Want to change the fonts? Open the Home tab and pick a built-in font pair from the Fonts menu.';
+ const S2='Tip: want to change the fonts? On the HOME tab, pick font pair 2 from the Fonts menu.';
  const S3='To restore the original colors or fonts, open the Design tab and choose Reset to the theme.';
  const copy=['Ada Moss','41 Birch Road','Dear Ada Moss,',S1,S2,S3,'Warm regards,','Ben Hale'];
  const source=[...copy,...copy].map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
@@ -816,13 +837,14 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   t6:'Just reply to this letter and we will save a place for you and anyone you would like to bring.'};
  const paraphrase='This is where your letter body goes. To change a detail, select the text and type it in.';
  type Complete=(system:string,user:string,signal:AbortSignal,options?:{plan?:boolean})=>Promise<string>;
- const run=async(request:string,plan:unknown,stubborn:boolean)=>{
+ const run=async(request:string,plan:unknown,stubborn:boolean,blocks=source)=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-body-'));
   const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
   const written:Array<Record<string,unknown>>=[];
   let drafts=0;
   const complete=vi.fn<Complete>(async(system,user)=>{
    if(system.startsWith('Plan ALL')||system.startsWith('Audit'))return JSON.stringify(plan);
+   if(system.includes('Fill the blanks'))return '{}';
    const ids=(JSON.parse(user).blocks as Array<{id:string}>).map(block=>block.id);
    if(system.includes('Write fresh text')){drafts++;written.push(JSON.parse(user));}
    // The first draft, and every draft of a stubborn model, says the first sample paragraph again in other words.
@@ -833,7 +855,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
    const bridge=new HyperArtifactBridge();
    vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
     let data:Record<string,unknown>={ok:true};
-    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:source};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks};
     if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
     if(args[1]==='check-layout')data={ok:true,issues:[]};
     return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
@@ -841,7 +863,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
    const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
     context:{request,model:'test',complete}}).catch(error=>({error}));
    const edits=plans.at(-1)?.edits ?? [];
-   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written};
+   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written,drafts:()=>drafts};
   } finally {fs.rmSync(directory,{recursive:true,force:true});}
  };
  const request='Use my saved letter template for a new letter to Ada Moss, 41 Birch Road. Thank her for visiting our studio and invite her back next month. Keep the sender, letterhead and design.';
@@ -851,6 +873,8 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   for(const [id,twin] of [['t4','t12'],['t5','t13'],['t6','t14']]) { expect(line(id)).toBe(message[id]); expect(line(twin)).toBe(message[id]); }
   // The writer is told these paragraphs are the letter body that carries the owner's message.
   expect((written[0].blocks as Array<{id:string;letterBody?:string}>).map(block=>[block.id,Boolean(block.letterBody)])).toEqual([['t4',true],['t5',true],['t6',true]]);
+  // The sample's label, capital words and numbers are not kept: the paragraph is the owner's message now.
+  expect((written[0].blocks as Array<{id:string}>).find(block=>block.id==='t5')).toMatchObject({fixedPrefix:'',technicalMarkers:[],requiredVocabulary:[]});
   expect(JSON.stringify(written.at(-1))).toContain('stillSampleText');
   expect(result.sample_text_left).toBeUndefined();
  });
@@ -859,6 +883,32 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(line('t4')).toBe(paraphrase);
   expect(result.sample_text_left).toEqual([{id:'t4',text:paraphrase},{id:'t12',text:paraphrase}]);
   expect(String(result.summary)).toContain('still holds the template\'s sample text in t4, t12');
+ });
+ it('keeps the owner\'s exact wording for a body paragraph, even when it shares words with the sample',async()=>{
+  const own='This is where the body of our thank-you letter goes: thank you for visiting, and do come back.';
+  const {result,line}=await run(request+` Write the first paragraph exactly as "${own}"`,{targets:['t4','t5','t6'],literals:[{id:'t4',quote:'q0'}]},false);
+  expect(result.error).toBeUndefined();
+  expect(line('t4')).toBe(own);
+  expect(line('t12')).toBe(own);
+  expect(result.sample_text_left).toBeUndefined();
+ });
+ it('keeps the body when the owner asks for the blanks only, even with a message word in the request',async()=>{
+  const {result,line}=await run('Use my saved letter template for Mia Stone and invite her to the fair. Just fill in the name and keep everything else as it is.',{targets:['t1','t9'],literals:[{id:'t1',value:'Mia Stone'},{id:'t9',value:'Mia Stone'}]},false);
+  expect(result.error).toBeUndefined();
+  expect(line('t1')).toBe('Mia Stone');
+  expect(line('t4')).toBeUndefined();
+  expect(result.sample_text_left).toBeUndefined();
+ });
+ it('names an owner value the template held but the rewrite took out',async()=>{
+  const withAddress=[...copy.slice(0,3),'Visit us at 8 Cedar Lane any time; this is where the body of your letter goes.',...copy.slice(4),'PHONE NUMBER']
+   .map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const {result}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting us at 8 Cedar Lane and invite her back next month.',{targets:['t4'],literals:[]},false,withAddress);
+  expect(result.error).toBeUndefined();
+  expect(result.missing_values).toEqual(['8 Cedar Lane']);
+ });
+ it('keeps the message of a sentence that names the file',()=>{
+  expect(hyperOfficeWritingBrief('Use Letter.docx to thank her for coming. Keep the layout.')).toBe('Use the document to thank her for coming. Keep the layout.');
+  expect(hyperOfficeWritingBrief('Save it as Letter.docx. Make it warmer.')).toBe('Make it warmer.');
  });
  it('leaves standing body text alone when the owner reuses it ("about the same partnership")',async()=>{
   const {result,line}=await run('Use my saved letter template for a new letter about the same partnership to Mia Stone.',{targets:['t1','t9'],literals:[{id:'t1',value:'Mia Stone'},{id:'t9',value:'Mia Stone'}]},false);

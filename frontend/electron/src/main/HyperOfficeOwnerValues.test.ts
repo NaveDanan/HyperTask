@@ -28,6 +28,20 @@ describe('the concrete values an owner gives for a template fill', () => {
     expect(hyperOfficeMissingValues(values, wrong).map(value => value.text)).toEqual(['8 Cedar Lane', '89501', 'ben@brightside.test']);
   });
 
+  it('matches whole numbers and words, and reads a phone across a line break', () => {
+    const values = hyperOfficeOwnerValues(request);
+    const recipientTwice = ['Ada Moss', '41 Birch Road', 'Salem, OR 97301', '503-555-0142', 'Ben Hale', '18 Cedar Lane | Reno, NV 89501', '775-555-0177', 'ben@brightside.test'];
+    expect(hyperOfficeMissingValues(values, recipientTwice).map(value => value.text)).toEqual(['8 Cedar Lane']);
+    expect(hyperOfficeMissingValues(values, ['41 Birch Road', 'Salem, OR 97301', '503-555-0142', '8 Cedar Lane', 'NV 89501', 'ben@brightside.test', 'Phone 775-555-', '0177'])).toEqual([]);
+    expect(hyperOfficeMissingValues([{ kind: 'phone', text: '775-555-0177' }], ['1775-555-01770'])).toHaveLength(1);
+  });
+
+  it('skips the old value of a change and a date or file name next to a value', () => {
+    expect(hyperOfficeOwnerValues('Change the phone from 775-555-0100 to 775-555-0177.')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('השתמש ב-775-555-0177 במקום 775-555-0100.')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('Dated 2026-12-24. 8 Cedar Lane, from letter-20261224-final.docx.')).toEqual([{ kind: 'street', text: '8 Cedar Lane' }]);
+  });
+
   it('reads which kinds of value a blank is for', () => {
     expect(hyperOfficeBlankKinds('STREET ADDRESS')).toEqual(['street', 'postal']);
     expect(hyperOfficeBlankKinds('CITY, STATE AND ZIP CODE')).toEqual(['postal']);

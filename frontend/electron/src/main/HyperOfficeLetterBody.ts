@@ -31,8 +31,12 @@ export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
  * opposed to reusing its standing text ("about the same partnership", "keep the text").
  */
 export function hyperOfficeAsksForMessage(request: string): boolean {
-  if (/\bsame\s+(?:text|body|wording|message|content|letter)\b|\bkeep\s+(?:the\s+)?(?:body|text|wording|message|content)\b|אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)/iu.test(request)) return false;
-  return /\bthank(?!s\b|\s+you\b)\w*|\binvit\w*|\binform\w*|\blet\s+(?:him|her|them)\s+know\b|\bapologi[sz]\w*|\bcongratulat\w*|\bremind\w*|\bannounc\w*|\bwelcome\s+(?:him|her|them)\b|\btell\s+(?:him|her|them)\b|\bwrite\s+(?:about|that|to\s+say)\b|להודות|להזמין|הזמינו|תזמין|לספר\s+ל|להודיע|לברך|להזכיר|להתנצל|לכתוב\s+ש/iu.test(request);
+  // A file name ("Invitation.docx") says nothing about the message.
+  request = request.replace(/[^\s"'“”«»<>]+\.(?:docx?|dotx?|pptx?|potx|pdf)(?![\p{L}\p{N}])/giu, ' ');
+  // "The same letter template" reuses the design, not the wording.
+  if (/\bsame\s+(?:text|body|wording|message|content|letter\b(?!\s+(?:template|design|layout|format|style)))\b|\bkeep\s+(?:the\s+)?(?:body|text|wording|message|content)\b|אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)/iu.test(request)) return false;
+  // Verbs only: "information", "invitation" or "reminder" alone do not ask for a message; "a thank-you letter" does.
+  return /\bthank(?:ed|ing)?\s+(?!you\b|u\b)\p{L}|\bthank(?:s|[\s-]+you)\s+(?:letter|note|card|message|e-?mail)\b|\b(?:write|send|draft|make|create)\s+(?:an?\s+|the\s+)?(?:\p{L}+\s+)?(?:invitation|thank[\s-]+you)\b|\binvit(?:e|es|ed|ing)\b|\binform(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\blet\s+(?:him|her|them)\s+know\b|\bapologi[sz](?:e|es|ed|ing)\b|\bcongratulat(?:e|es|ed|ing)\b|\bremind(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\bannounc(?:e|es|ed|ing)\b|\bwelcome\s+(?:him|her|them)\b|\btell\s+(?:him|her|them)\b|\bwrite\s+(?:about|that|to\s+say)\b|מכתב\s+(?:תודה|הזמנה|ברכה|התנצלות)|להודות|להזמין|הזמינו|תזמין|לספר\s+ל|להודיע|לברך|להזכיר|להתנצל|לכתוב\s+ש/iu.test(request);
 }
 
 const words = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));

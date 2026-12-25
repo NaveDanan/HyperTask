@@ -37,6 +37,8 @@ export async function hyperFitOfficeComposition(
   ownerRequest: string, composition: string, blocks: HyperOfficeBlock[], required: string[],
   complete: (system: string, payload: unknown) => Promise<unknown>,
   validate: (edits: Edit[]) => Promise<Layout>, signal: AbortSignal,
+  /** What a candidate still lacks for the owner (values, the asked-for message); it gets one correction, then is reported. */
+  check?: (candidate: Edit[]) => unknown,
 ) {
   const draft: unknown = JSON.parse(composition);
   const slots = blocks.filter(b => b.body && b.text.trim()).map(({ id, text }) => ({ id, text }));
@@ -46,7 +48,7 @@ export async function hyperFitOfficeComposition(
   }
   const facts = new Set(visibleValues(draft).flatMap<string | number>(v => typeof v === 'number' ? [v] : numbers(v)));
   let feedback: unknown = [];
-  let rejected = 0, corrections = 0;
+  let rejected = 0, corrections = 0, checked = false;
   for (let round = 0; round < 6; round++) {
     signal.throwIfAborted();
     const proposed = await complete(dataPolicy + 'Fit the complete draft into the supplied Office text slots. Replace outdated content. '
@@ -68,6 +70,8 @@ export async function hyperFitOfficeComposition(
     const missing = [...facts].filter(n => typeof n === 'number' ? !cells.has(n) : !present.has(n))
       .concat(required.filter(value => !rendered.includes(value)));
     if (missing.length) { feedback = { missing }; continue; }
+    const lacking = checked ? undefined : check?.(candidate);
+    if (lacking) { checked = true; feedback = lacking; continue; }
     const review = auditSchema.safeParse(await complete(dataPolicy + 'Audit the entire resulting document against the full draft and owner request. '
       + 'Reject missing content, invented facts, changed values, or stale template-specific text. Return JSON {"complete":true,"issues":[]} only when faithful, otherwise false with precise corrections.',
     { ownerRequest, draft, candidate }));
