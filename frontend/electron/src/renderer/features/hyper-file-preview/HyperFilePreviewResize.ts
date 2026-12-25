@@ -191,6 +191,8 @@ const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 const SIBLING_COLUMN_MIN_WIDTH = 360;
 export const HYPER_FILE_PREVIEW_DEFAULT_WIDTH = 540;
 export const HYPER_FILE_PREVIEW_MIN_WIDTH = PREVIEW_PANEL_MIN_WIDTH;
+/** The narrowest width the chat and the panel can share side by side. */
+export const HYPER_FILE_PREVIEW_INLINE_ROW_MIN = PREVIEW_PANEL_MIN_WIDTH + SIBLING_COLUMN_MIN_WIDTH;
 
 /** max = min(70% of the window, the row less the chat's minimum), never below the minimum. */
 export function hyperFilePreviewMaxWidth(viewportWidth: number, rowWidth?: number): number {

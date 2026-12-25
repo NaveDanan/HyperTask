@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { HYPER_BOT_PREVIEW_BYTES, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileBytes, type HyperBotFileScope, HyperBotVaultInput, hyperBotFileExtension, hyperBotIsTextFile, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HYPER_BOT_LAUNCHABLE_TEXT, HYPER_BOT_PREVIEW_BYTES, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileBytes, type HyperBotFileScope, HyperBotVaultInput, hyperBotFileExtension, hyperBotIsTextFile, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
 import { HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateTarget, hyperBotTemplateFileName } from '@shared/HyperBotTemplates';
 import { hyperBotTemplateItems } from './HyperBotTemplateChat';
@@ -30,7 +30,6 @@ const limit = z.int().min(1).max(100_000).optional();
 const toolNames = Object.keys(HYPER_BOTS_TOOLS) as [HyperBotsToolName, ...HyperBotsToolName[]];
 const readTools = HYPER_BOTS_READ_POLICIES.flatMap(group => group.tools);
 /** Text a default app shows rather than runs (a .csv opens in Excel). Other text, scripts and code, is shown in its folder. */
-const LAUNCHABLE_TEXT = new Set(['txt', 'md', 'csv', 'log']);
 export const HyperBotsArgs = {
   // Who the caller is comes from the core in main (hub.current()), never from the renderer.
   open: z.strictObject({ roomId: roomId.optional(), limit }),
@@ -291,7 +290,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
    */
   const openStored = async (runtime: HyperBotsRuntime, name: string, data: Buffer, file: () => string, recheck: () => unknown, external = false) => {
     // Opened in its default app, a script or code file may run (.js runs in Windows Script Host), so it is shown in its folder.
-    const script = external && hyperBotIsTextFile(name) && !LAUNCHABLE_TEXT.has(hyperBotFileExtension(name));
+    const script = external && hyperBotIsTextFile(name) && !HYPER_BOT_LAUNCHABLE_TEXT.has(hyperBotFileExtension(name));
     if (!hyperBotSupportsUpload(name) || script) {
       const target = file();
       const release = hyperBotHoldWindowsDirectory(path.dirname(target));

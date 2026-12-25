@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react';
+import { act, useState, type ReactNode } from 'react';
+import { createHash } from 'node:crypto';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
+import { setLocale } from '@/i18n';
+import { hyperRunTabShortcut } from '@/features/home/HyperTabShortcuts';
 import { HyperFilePreviewPanel } from './HyperFilePreviewPanel';
-import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as A, type HyperFilePreviewPanelState } from './HyperFilePreviewStore';
-import type { HyperFilePreviewApi } from './HyperFilePreviewView';
+import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as A, useHyperFilePreviewStore, type HyperFilePreviewPanelState } from './HyperFilePreviewStore';
+import { hyperFilePreviewMessageKey, type HyperFilePreviewApi } from './HyperFilePreviewView';
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,13 +36,18 @@ function fakeApi(files: Record<string, string>): HyperFilePreviewApi & { [K in k
 }
 
 let state: HyperFilePreviewPanelState = HYPER_FILE_PREVIEW_EMPTY;
-async function mount(names: string[], api: HyperFilePreviewApi, options: { mode?: 'inline' | 'sheet'; direction?: 'ltr' | 'rtl'; maximized?: boolean } = {}) {
-  const initial = A.setMaximized(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, { botId: 'scout', name }), HYPER_FILE_PREVIEW_EMPTY), options.maximized ?? false);
+let setRefreshKey: (key: string) => void = () => {};
+let changePanel: (change: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState) => void = () => {};
+async function mount(names: (string | HyperBotFileTarget)[], api: HyperFilePreviewApi, options: { mode?: 'inline' | 'sheet'; direction?: 'ltr' | 'rtl'; maximized?: boolean; before?: ReactNode } = {}) {
+  const initial = A.setMaximized(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, typeof name === 'string' ? { botId: 'scout', name } : name), HYPER_FILE_PREVIEW_EMPTY), options.maximized ?? false);
   function Harness() {
     const [panel, setPanel] = useState(initial);
+    const [refreshKey, setKey] = useState('0');
+    setRefreshKey = setKey;
+    changePanel = setPanel;
     state = panel;
-    return <div dir={options.direction ?? 'ltr'}><HyperFilePreviewPanel panel={panel} mode={options.mode ?? 'inline'} direction={options.direction ?? 'ltr'} api={api}
-      originOf={() => 'Bot files'} measureRow={() => 2000} update={change => setPanel(change)} /></div>;
+    return <div dir={options.direction ?? 'ltr'}>{options.before}<HyperFilePreviewPanel panel={panel} mode={options.mode ?? 'inline'} direction={options.direction ?? 'ltr'} api={api}
+      originOf={() => 'Bot files'} measureRow={() => 2000} update={change => setPanel(change)} refreshKey={refreshKey} /></div>;
   }
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -61,11 +69,18 @@ it('shows the active text file with line numbers, its size, and copy, save, open
   expect([...root.querySelectorAll('.hfp-line__number')].map(node => node.textContent)).toEqual(['1', '2']);
   expect([...root.querySelectorAll('.hfp-line__text')].map(node => node.textContent)).toEqual(['first', 'second']);
   expect(root.querySelector('.hfp-crumbs')?.textContent).toContain('13 B');
-  for (const [label, call] of [['Save file', api.saveFile], ['Open in default app', api.launchFile], ['Show in folder', api.revealFile]] as const) {
+  for (const [label, call] of [['Save file', api.saveFile], ['Open a copy in default app', api.launchFile], ['Show in folder', api.revealFile]] as const) {
     await act(async () => byLabel(root, label)!.click());
     expect(call).toHaveBeenCalledWith({ botId: 'scout', name: 'a.txt' });
   }
   expect(byLabel(root, 'Copy contents')).not.toBeNull();
+});
+
+it('offers to open a copy only for files that open as a copy; code shows in its folder instead', async () => {
+  const api = fakeApi({ 'main.ts': 'const a = 1;\n' });
+  const root = await mount(['main.ts'], api);
+  expect(byLabel(root, 'Open a copy in default app')).toBeNull();
+  expect(byLabel(root, 'Show in folder')).not.toBeNull();
 });
 
 it('shows a clear fallback with Open for a type without a renderer', async () => {
@@ -168,9 +183,180 @@ it('Escape works while focus stays in the chat, and a hidden maximised panel tak
   root = await mount(['a.txt'], api, { maximized: true });
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
   expect(state).toMatchObject({ open: true, maximized: false });
-  // Hiding a maximised panel leaves it closed, not stretched across the chat.
+  // Hiding a maximised panel restores it, so the next file opens beside the chat.
   await act(async () => byLabel(root, 'Maximize preview')!.click());
   await act(async () => byLabel(root, 'Hide file preview')!.click());
-  expect(state).toMatchObject({ open: false, maximized: true });
+  expect(state).toMatchObject({ open: false, maximized: false });
   expect(root.querySelector('.hfp-panel')!.className).not.toContain('is-maximized');
+});
+
+const digest = 'a'.repeat(64);
+/** A file the bot has changed in place since a reply's card: reading it by the card's digest fails. */
+function changedApi(text: () => string) {
+  const api = fakeApi({});
+  api.readFile.mockImplementation(async (target: HyperBotFileTarget) => target.digest
+    ? { ok: false as const, kind: 'state' as const, message: 'This file was removed or changed.' }
+    : { ok: true as const, value: { name: target.name, size: bytes(text()).byteLength, data: bytes(text()) } });
+  return api;
+}
+
+it('a file opened from its chat card shows its current version once the bot changed it, and its actions use that version', async () => {
+  const api = changedApi(() => 'new text\n');
+  const root = await mount([{ botId: 'scout', name: 'notes.txt', digest }], api);
+  expect(api.readFile).toHaveBeenNthCalledWith(1, { botId: 'scout', name: 'notes.txt', digest });
+  expect(api.readFile).toHaveBeenNthCalledWith(2, { botId: 'scout', name: 'notes.txt' });
+  expect(root.querySelector('[role="alert"]')).toBeNull();
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('new text');
+  expect(root.querySelector('.hfp-notice')?.textContent).toBe('This file changed after this reply. Showing the current version.');
+  // The actions take the version on show, by its digest: a later change by the bot makes them refuse, not take that.
+  const shown = { botId: 'scout', name: 'notes.txt', digest: createHash('sha256').update('new text\n').digest('hex') };
+  for (const [label, call] of [['Save file', api.saveFile], ['Open a copy in default app', api.launchFile], ['Show in folder', api.revealFile]] as const) {
+    await act(async () => byLabel(root, label)!.click());
+    expect(call).toHaveBeenCalledWith(shown);
+  }
+  // The tab keeps the card's digest, so opening the card again shows the notice again.
+  expect(state.tabs[0]!.target.digest).toBe(digest);
+});
+
+it('a file that is gone says so in the owner\'s language, and an unchanged card file has no notice', async () => {
+  const api = fakeApi({ 'same.txt': 'same' });
+  const root = await mount([{ botId: 'scout', name: 'same.txt', digest }, { botId: 'scout', name: 'gone.txt', digest }], api);
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain('This file was removed or changed.');
+  // Without its digest the file is still missing.
+  expect(api.readFile).toHaveBeenLastCalledWith({ botId: 'scout', name: 'gone.txt' });
+  await setLocale('he');
+  try {
+    await settle();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('הקובץ הוסר או השתנה.');
+    expect(byLabel(root, 'רענן')).not.toBeNull();
+  } finally { await setLocale('en-US'); }
+  await act(async () => root.querySelectorAll<HTMLElement>('.hfp-tab__name')[0]!.click());
+  await settle();
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('same');
+  expect(root.querySelector('.hfp-notice')).toBeNull();
+});
+
+it('translates main\'s file errors and leaves other failures to the action\'s own message', () => {
+  expect(hyperFilePreviewMessageKey({ message: 'This file is too large to preview.' }, 'hyperBots.preview.loadError')).toBe('hyperBots.preview.tooLarge');
+  expect(hyperFilePreviewMessageKey({ message: 'This file exceeds the size limit.' }, 'hyperBots.preview.saveError')).toBe('hyperBots.preview.overLimit');
+  expect(hyperFilePreviewMessageKey({ message: 'The operating system could not open this item.' }, 'hyperBots.preview.openError')).toBe('hyperBots.preview.systemOpen');
+  expect(hyperFilePreviewMessageKey({ message: 'Choose a destination outside the managed bot folders.' }, 'hyperBots.preview.saveError')).toBe('hyperBots.preview.saveOutside');
+  expect(hyperFilePreviewMessageKey({ message: 'hyperBots.preview.gone' }, 'hyperBots.preview.loadError')).toBe('hyperBots.preview.gone');
+  expect(hyperFilePreviewMessageKey({ message: 'EPERM: operation not permitted' }, 'hyperBots.preview.saveError')).toBe('hyperBots.preview.saveError');
+});
+
+it('reads the shown file again when the bot may have changed it, and on Refresh, without a loading flash', async () => {
+  let text = 'one\n';
+  const api = changedApi(() => text);
+  const root = await mount([{ botId: 'scout', name: 'notes.txt', digest }], api);
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('one');
+  const source = root.querySelector('.hfp-source');
+  text = 'two\n';
+  await act(async () => setRefreshKey('1'));
+  expect(root.querySelector('[role="status"][aria-label="Loading file"]')).toBeNull();
+  await settle();
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('two');
+  text = 'three\n';
+  await act(async () => byLabel(root, 'Refresh')!.click());
+  await settle();
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('three');
+  // The same view stays mounted, so the place in the file is kept.
+  expect(root.querySelector('.hfp-source')).toBe(source);
+});
+
+it('opening the same unchanged file another way makes the actions use that target', async () => {
+  const api = fakeApi({ 'notes.txt': 'same' });
+  const root = await mount([{ botId: 'scout', name: 'notes.txt', digest }], api);
+  await act(async () => byLabel(root, 'Save file')!.click());
+  expect(api.saveFile).toHaveBeenLastCalledWith({ botId: 'scout', name: 'notes.txt', digest });
+  // The Files view opens it without a digest.
+  await act(async () => changePanel(current => A.open(current, { botId: 'scout', name: 'notes.txt' })));
+  await settle();
+  await act(async () => byLabel(root, 'Save file')!.click());
+  expect(api.saveFile).toHaveBeenLastCalledWith({ botId: 'scout', name: 'notes.txt' });
+});
+
+it('Ctrl+W closes the active file tab while the panel is open, and Ctrl+Shift+T reopens it', async () => {
+  const api = fakeApi({ 'a.txt': 'a', 'b.txt': 'b' });
+  await mount(['a.txt', 'b.txt'], api);
+  const run = async (which: 'close' | 'reopen') => {
+    let taken = false;
+    await act(async () => { taken = hyperRunTabShortcut(which); });
+    await settle();
+    return taken;
+  };
+  expect(await run('close')).toBe(true);
+  expect(tabNames(mounted!.container)).toEqual(['a.txt']);
+  expect(await run('reopen')).toBe(true);
+  expect(tabNames(mounted!.container)).toEqual(['a.txt', 'b.txt']);
+  expect(state.activeId).toContain('b.txt');
+  expect(await run('reopen')).toBe(false);
+  // Hidden, the panel passes Ctrl+W on (it then closes the app tab).
+  await act(async () => byLabel(mounted!.container, 'Hide file preview')!.click());
+  expect(hyperRunTabShortcut('close')).toBe(false);
+  act(() => mounted!.root.unmount());
+  mounted = null;
+  expect(hyperRunTabShortcut('reopen')).toBe(false);
+});
+
+it('the narrow-window sheet takes focus when it opens and keeps Tab inside it', async () => {
+  // happy-dom does not lay out: every element counts as shown.
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  onTestFinished(() => rects.mockRestore());
+  const api = fakeApi({ 'a.txt': 'a' });
+  const root = await mount(['a.txt'], api, { mode: 'sheet', before: <button type="button">In the chat</button> });
+  const panel = root.querySelector<HTMLElement>('.hfp-panel')!;
+  expect(panel.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement?.getAttribute('role')).toBe('tab');
+  const stops = [...panel.querySelectorAll<HTMLElement>('button, [tabindex]')].filter(node => node.tabIndex >= 0 && !(node as HTMLButtonElement).disabled);
+  stops.at(-1)!.focus();
+  const forward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  act(() => { stops.at(-1)!.dispatchEvent(forward); });
+  expect(forward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(stops[0]);
+  const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  act(() => { stops[0]!.dispatchEvent(back); });
+  expect(document.activeElement).toBe(stops.at(-1));
+  // Focus that left for the page body (switching app tabs blurs it) comes back on Tab.
+  (document.activeElement as HTMLElement).blur();
+  const fromBody = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  act(() => { document.body.dispatchEvent(fromBody); });
+  expect(fromBody.defaultPrevented).toBe(true);
+  expect(panel.contains(document.activeElement)).toBe(true);
+});
+
+it('closing the focused tab of the sheet keeps focus in it, and closing the last returns focus to the panel toggle', async () => {
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  onTestFinished(() => rects.mockRestore());
+  const api = fakeApi({ 'a.txt': 'a', 'b.txt': 'b' });
+  const root = await mount(['a.txt', 'b.txt'], api, { mode: 'sheet', before: <button type="button" data-hfp-toggle>Preview</button> });
+  expect(document.activeElement?.textContent).toBe('b.txt');
+  await act(async () => { hyperRunTabShortcut('close'); });
+  await settle();
+  expect(document.activeElement?.textContent).toBe('a.txt');
+  await act(async () => { hyperRunTabShortcut('close'); });
+  await settle();
+  expect(state.open).toBe(false);
+  expect(document.activeElement).toBe(root.querySelector('[data-hfp-toggle]'));
+});
+
+it('a preview in a background app tab leaves Escape and Ctrl+W to the page on show', async () => {
+  const api = fakeApi({ 'a.txt': 'a' });
+  await mount(['a.txt'], api, { mode: 'sheet' });
+  const had = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'checkVisibility');
+  Object.defineProperty(HTMLElement.prototype, 'checkVisibility', { configurable: true, value: () => false });
+  onTestFinished(() => { if (had) Object.defineProperty(HTMLElement.prototype, 'checkVisibility', had); else delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility; });
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  await act(async () => { document.body.dispatchEvent(escape); });
+  expect(escape.defaultPrevented).toBe(false);
+  expect(state.open).toBe(true);
+  expect(hyperRunTabShortcut('close')).toBe(false);
+});
+
+it('keeps closed tabs for reopening in memory only', () => {
+  const panel = A.close(A.open(A.open(HYPER_FILE_PREVIEW_EMPTY, { botId: 'scout', name: 'a.txt' }), { botId: 'scout', name: 'b.txt' }), 'file:scout:::b.txt');
+  useHyperFilePreviewStore.getState().update('scope', () => panel);
+  expect(useHyperFilePreviewStore.getState().panels.scope?.closed).toHaveLength(1);
+  expect(localStorage.getItem('hypertask.hyperFilePreview.v1')).toContain('a.txt');
+  expect(localStorage.getItem('hypertask.hyperFilePreview.v1')).not.toContain('closed');
 });
