@@ -61,7 +61,7 @@ const FILE_TRANSLATE = [
  * A part the owner keeps in its language ("Leave the rest of the letter in English", "keeping the names in English",
  * "שמור את שאר הטקסט באנגלית"): it names no translation, so it is taken out before the target language is read.
  */
-const LEAVE_IN_LANGUAGE = /\b(?:leave|leaving|keep|keeping|let)\s+(?:all\s+(?:of\s+)?)?(?:the\s+rest|everything\s+else|all\s+else|the\s+(?:other|remaining)\s+[\w-]+|(?:the|its|their)\s+[\w-]+(?:\s+[\w-]+)?|[\w.-]+\.docx|it|them)\b[^.;!?\n]{0,60}?\b(?:in|as)\s+(?:english|hebrew)\b|(?:השאר|השאירי|תשאיר|תשאירי|להשאיר|שמור|שמרי|תשמור|תשמרי|לשמור)\s+(?:את\s+)?[^.;!?\n]{0,40}?(?:ב|כ)(?:אנגלית|עברית)/gi;
+const LEAVE_IN_LANGUAGE = /\b(?:leave|leaving|keep|keeping|let)\s+(?:all\s+(?:of\s+)?)?(?:the\s+rest|everything\s+else|all\s+else|the\s+(?:other|remaining)\s+[\w-]+|(?:the|its|their)\s+[\w-]+(?:\s+[\w-]+)?|[\w.-]+\.docx|it|them)\b(?:(?!translat|turn\b|convert)[^.;!?\n]){0,60}?\b(?:in|as)\s+(?:english|hebrew)\b|(?:השאר|השאירי|תשאיר|תשאירי|להשאיר|שמור|שמרי|תשמור|תשמרי|לשמור)\s+(?:את\s+)?(?:(?!תרגמ|תרגם|הפוך|תהפוך)[^.;!?\n]){0,40}?(?:ב|כ)(?:אנגלית|עברית)/gi;
 /** The name the owner gives the result ("call it Yael.docx", "save it as Yael.docx", "בשם yael.docx"): not another file. */
 const OUTPUT_NAME = /\b(?:call(?:ed)?(?:\s+(?:it|the\s+file|the\s+copy))?|name(?:d)?(?:\s+(?:it|the\s+file|the\s+copy))?|titled|save(?:d)?\s+(?:it\s+|this\s+|the\s+[\w-]+\s+)?as)\s+["'“”‘’]?[\p{L}\p{N}_ .-]*?\.docx\b|בשם\s+["'“”]?[\p{L}\p{N}_ .-]*?\.docx\b/giu;
 /** "This letter", "המכתב הזה": the request points at the attached file, not at another one it names. */

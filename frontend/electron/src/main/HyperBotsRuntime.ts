@@ -687,7 +687,10 @@ export class HyperBotsRuntime {
     if (named.length) return named;
     // Only a request that points at a file ("the letter", "it", "the design") is about the one attached earlier: "Write a
     // letter to the bank. Add my phone number." is not.
-    return latest.length && REFERS_TO_FILE.test(request) && hyperBotWordIntent(request, latest.map(file => file.name)).editInPlace ? latest : [];
+    // A change counts as much as a translation here ("Shorten the letter and save it to the project"): the files are known
+    // to the tools either way; only a translation or a kept design is refused as a rebuild.
+    const intent = latest.length ? hyperBotWordIntent(request, latest.map(file => file.name)) : undefined;
+    return intent && REFERS_TO_FILE.test(request) && (intent.editInPlace || intent.change) ? latest : [];
   }
   /** The project when the owner can still access it; null for an unknown, removed or other-workspace project. */
   private async projectRef(projectId: string): Promise<HyperBotProjectRef | null> {

@@ -42,6 +42,11 @@ it('says in the owner\'s language what HyperTask found in a handed-over Word fil
   const unchecked: HyperBotsFileCheck = { name: 'report.docx', digest: 'd3', more: 0, faults: [], unchecked: true };
   expect(await render([...faulty, unchecked])).toContain('HyperTask could not check report.docx. Check it before you use it.');
   expect(await render(kept)).toContain('HyperTask compared English-letter-he.docx with the original, English-letter.docx');
+  // A new document whose review could not run still says it is new (from the PR review).
+  const newUnchecked: HyperBotsFileCheck = { name: 'מכתב.docx', digest: 'd4', more: 0, faults: [], unchecked: true, newFrom: 'English-letter.docx' };
+  const both = await render([newUnchecked]);
+  expect(both).toContain('HyperTask could not check מכתב.docx.');
+  expect(both).toContain('מכתב.docx is a new document. English-letter.docx itself was not changed');
   await withHyperTestLocale('he', async () => {
     const hebrew = await render(faulty);
     expect(hebrew).toContain('HyperTask בדק את קובצי ה-Word של התשובה הזו ומצא בעיות.');

@@ -207,6 +207,11 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
     ]) expect(hyperBotWordIntent(request, ['English-letter.docx']), request).toMatchObject({ editInPlace: false });
   });
 
+  it('still reads a translation that follows "keep the design" (from the PR review)', () => {
+    for (const request of ['Keep the design and translate the attached letter in Hebrew.', 'שמור על העיצוב ותרגם את המכתב בעברית'])
+      expect(hyperBotWordIntent(request), request).toMatchObject({ translate: 'he', keepDesign: true, editInPlace: true });
+  });
+
   it('does not read the part the owner keeps in its language as a translation', () => {
     // Made-up versions of the two recorded mixed-language requests: two lines in Hebrew, the rest left in English.
     const english = 'Please make a bilingual copy of this English Word letter called Greeting.docx. Use simple find and replace. '

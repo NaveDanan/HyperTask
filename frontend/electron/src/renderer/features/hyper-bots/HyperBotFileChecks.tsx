@@ -47,8 +47,8 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
       {checks.filter(check => check.newFrom).map(check => <p key={'new' + check.digest + check.name} dir="auto">{newDocument(check)}</p>)}
     </div>;
   }
-  const lines = checks.flatMap(check => check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]
+  const lines = checks.flatMap(check => [...check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]
     : [...check.designSource ? [tr('hyperBots.fileCheck.designKept', { namedArgs: { name: check.name, source: check.designSource } })] : [],
-      ...check.framedLeft ? [framedLeft(check)] : [], ...check.newFrom ? [newDocument(check)] : []]);
+      ...check.framedLeft ? [framedLeft(check)] : []], ...check.newFrom ? [newDocument(check)] : []]);
   return lines.length ? <div className="hb-file-checks" role="note">{lines.map((line, index) => <p key={index} dir="auto">{line}</p>)}</div> : null;
 }

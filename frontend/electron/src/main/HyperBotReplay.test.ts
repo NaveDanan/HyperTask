@@ -1070,6 +1070,17 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(workspace.listScope({ kind: 'project', projectId: project }).map(file => file.name).sort()).toEqual(['English-letter-he.docx', 'other.docx']);
   }, 120_000);
 
+  it('lets a change-only follow-up edit the letter attached earlier into a project', async () => {
+    // From the PR review: a change is not refused, and the letter attached earlier is still one the tools can read.
+    const project = randomUUID();
+    const shorten = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'Short.docx',
+      destination: 'project', projectId: project, replacements: { 'last week': 'recently' } } };
+    const { workspace, store } = await attached('Shorten the letter and save it to the project.', [shorten, 'Done.'],
+      { earlier: 'Here is my letter.', projects: [{ id: project, letter: 'other.docx' }] });
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(workspace.listScope({ kind: 'project', projectId: project }).map(file => file.name).sort()).toEqual(['Short.docx', 'other.docx']);
+  }, 120_000);
+
   it('reports what a merge lost of each input, and does not hand over a faulty draft it merged', async () => {
     /** The made-up letter without its header or its footer part. */
     const without = async (part: 'header' | 'footer') => {
