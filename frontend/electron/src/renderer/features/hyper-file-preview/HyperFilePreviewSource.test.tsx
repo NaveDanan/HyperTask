@@ -31,11 +31,14 @@ afterAll(() => {
 });
 afterEach(() => { document.body.innerHTML = ''; highlights.clear(); });
 
-async function render(text: string, name = 'big.log') {
+let renders = 0;
+async function render(text: string, name = 'big.log', wrap = false) {
+  // Each view is its own tab: scroll positions and parts are kept per tab.
+  const key = `tab${++renders}`;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<HyperFilePreviewSource name={name} text={text} wrap={false} label={name} />));
+  await act(async () => root.render(<HyperFilePreviewSource name={name} text={text} wrap={wrap} label={name} positionKey={key} />));
   const region = container.querySelector<HTMLElement>('.hfp-source')!;
   return {
     container,
@@ -49,6 +52,7 @@ async function render(text: string, name = 'big.log') {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }),
+    rerender: (next: string) => act(async () => root.render(<HyperFilePreviewSource name={name} text={next} wrap={wrap} label={name} positionKey={key} />)),
     unmount: () => act(() => root.unmount()),
   };
 }
@@ -201,4 +205,67 @@ it('keeps highlighted code on its own lines when a line ends in a lone carriage 
   expect(view.container.querySelector('.hfp-line__text span[style]')).not.toBeNull();
   expect([...view.container.querySelectorAll('[data-line]')].map(line => line.textContent)).toEqual(['const a = 1;', 'const b = 2;']);
   view.unmount();
+});
+
+/** A copy or dragstart event whose data the test can read. */
+function transferEvent(type: 'copy' | 'dragstart') {
+  const data: Record<string, string> = {};
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  data['text/html'] = '<p>the browser\'s own</p>';
+  Object.defineProperty(event, type === 'copy' ? 'clipboardData' : 'dataTransfer', { value: { setData: (kind: string, value: string) => { data[kind] = value; }, clearData: (kind: string) => { delete data[kind]; } } });
+  return { event, data };
+}
+
+it('draws at most 10,000 characters of one line, so a one-line 1 MB file does not freeze the window, and copies it whole', async () => {
+  const long = '{"key":"value"},'.repeat(65_536);
+  const text = long + '\nshort\n';
+  const view = await render(text, 'min.json', true);
+  const first = view.container.querySelector<HTMLElement>('[data-line="1"]')!;
+  expect(first.textContent!.length).toBe(10_000);
+  expect(first.parentElement!.querySelector('.hfp-line__cut')?.textContent).toContain('10,000');
+  view.region.focus();
+  await view.key(view.region, { key: 'a', code: 'KeyA', ctrlKey: true });
+  // A render after Select All reads the selection back from the cut row; it still reaches the line's end.
+  await act(async () => { view.region.dispatchEvent(new Event('scroll')); document.dispatchEvent(new Event('selectionchange')); });
+  const copy = transferEvent('copy');
+  await act(async () => { first.dispatchEvent(copy.event); });
+  expect(copy.data['text/plain']).toBe(text);
+  view.unmount();
+});
+
+it('copies and drags a selection inside the mounted rows with its blank lines', async () => {
+  const text = 'function a() {\n\n  if (x) {\n\n\n    return 1;\n  }\n  return 2;\n}\n';
+  const view = await render(text, 'a.ts');
+  const row = (line: number) => view.container.querySelector<HTMLElement>(`[data-line="${line}"]`)!;
+  await act(async () => {
+    document.getSelection()!.setBaseAndExtent(row(1).firstChild!, 0, row(9).firstChild!, row(9).textContent!.length);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  const expected = text.slice(0, -1);
+  const copy = transferEvent('copy');
+  await act(async () => { row(2).closest('.hfp-line')!.dispatchEvent(copy.event); });
+  expect(copy.event.defaultPrevented).toBe(true);
+  expect(copy.data['text/plain']).toBe(expected);
+  const drag = transferEvent('dragstart');
+  await act(async () => { row(1).dispatchEvent(drag.event); });
+  expect(drag.data['text/plain']).toBe(expected);
+  expect(drag.data['text/html']).toBeUndefined();
+  view.unmount();
+});
+
+it('shows the file again when a long file on a later part is rewritten shorter', async () => {
+  const total = HYPER_FILE_PREVIEW_PART_LINES + 10;
+  const view = await render('x\n'.repeat(total));
+  await act(async () => { view.container.querySelector<HTMLElement>('[aria-label="Next lines"]')!.click(); });
+  expect(view.lines()).toContain(total);
+  await view.rerender(numbered(20));
+  expect(view.lines().slice(0, 3)).toEqual([1, 2, 3]);
+  // Grown past a part again, it stays on the first part.
+  await view.rerender('x\n'.repeat(total));
+  expect(view.lines()[0]).toBe(1);
+  view.unmount();
+});
+
+it('keeps Hebrew lines at the start of the view with word wrap off, not at the end of the longest line', () => {
+  expect(css).toMatch(/\.hfp-source:not\(\.is-wrapped\) \.hfp-line__text \{[^}]*flex: 0 0 auto;/);
 });

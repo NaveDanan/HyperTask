@@ -1,19 +1,39 @@
 // Selection and copy across virtualised rows follow t3code (apps/web/src/components/files/ReadOnlySourcePreview.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { measureElement, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import type { BundledLanguage, ThemedToken } from 'shiki';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useI18nStore, useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { HyperFilePreviewAction } from './HyperFilePreviewChrome';
-import { HyperFilePreviewFindBar, hyperFindMatches, hyperFirstMatchFrom, hyperIsFindShortcut, hyperPaintFind, hyperTextRange } from './HyperFilePreviewFind';
+import { HyperFilePreviewFindBar, hyperFindMatches, hyperFirstMatchFrom, hyperIsFindShortcut, hyperPaintFind, hyperTextRanges } from './HyperFilePreviewFind';
 import { useHyperPreviewScroll } from './HyperFilePreviewScroll';
 import { HyperFilePreviewSelection, hyperLineAt, hyperLineStarts } from './HyperFilePreviewSelection';
 
 /** Tokenising more than this on the page's thread can stall the app; larger files show plain lines. */
 export const HYPER_FILE_PREVIEW_HIGHLIGHT_BYTES = 200_000;
-/** Past this the row width stops growing with the longest line; longer lines still scroll. */
-const MAX_LINE_CH = 20_000;
+/**
+ * A row draws at most this much of its line, and is no wider. Laying out one line of a megabyte (minified JSON, a
+ * one-line export) blocks the window for seconds, worse when wrapped or right to left. Copy and Save take the whole line.
+ */
+const MAX_LINE_CH = 10_000;
+
+/** The start of a line a row draws, never splitting a surrogate pair. */
+function cutLine(text: string) {
+  return text.slice(0, MAX_LINE_CH - (/[\uD800-\uDBFF]/.test(text[MAX_LINE_CH - 1]!) ? 1 : 0));
+}
+
+/** The highlighted tokens of a cut line, ending where its drawn text ends. */
+function cutTokens(tokens: readonly ThemedToken[], length: number) {
+  const kept: ThemedToken[] = [];
+  let seen = 0;
+  for (const token of tokens) {
+    if (seen >= length) break;
+    kept.push(seen + token.content.length <= length ? token : { ...token, content: token.content.slice(0, length - seen) });
+    seen += token.content.length;
+  }
+  return kept;
+}
 /** Rows measured on earlier visits, by tab and view: an estimate in their place would land a kept scroll position lines away. */
 const measuredRows = new Map<string, Map<number, number>>();
 const MAX_MEASURED = 20;
@@ -76,13 +96,17 @@ function longestLine(lines: readonly string[]) {
   return Math.min(longest, MAX_LINE_CH);
 }
 
-const Line = memo(function Line({ number, text, tokens, prose }: { number: number; text: string; tokens?: ThemedToken[]; prose: boolean }) {
+const Line = memo(function Line({ number, text, tokens, prose, cutNotice }: { number: number; text: string; tokens?: ThemedToken[]; prose: boolean; cutNotice: string }) {
+  const cut = text.length > MAX_LINE_CH;
+  const drawn = cut ? cutLine(text) : text;
+  const drawnTokens = tokens && cut ? cutTokens(tokens, drawn.length) : tokens;
   return <>
     <span className="hfp-line__number" aria-hidden="true">{number}</span>
-    {/* data-line marks the element holding exactly the line's text, which the selection and find read. */}
-    <span className="hfp-line__text" data-line={number} dir={prose ? 'auto' : undefined}>
-      {tokens ? tokens.map((token, index) => <span key={index} style={token.htmlStyle as CSSProperties | undefined}>{token.content}</span>) : text}
+    {/* data-line marks the element holding exactly the line's drawn text, which the selection and find read; data-cut says more of the line follows. */}
+    <span className="hfp-line__text" data-line={number} data-cut={cut ? '' : undefined} dir={prose ? 'auto' : undefined}>
+      {drawnTokens ? drawnTokens.map((token, index) => <span key={index} style={token.htmlStyle as CSSProperties | undefined}>{token.content}</span>) : drawn}
     </span>
+    {cut && <span className="hfp-line__cut">{cutNotice}</span>}
   </>;
 });
 
@@ -116,7 +140,9 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
 
   // A file of more lines than a part shows one part at a time.
   const partCount = Math.ceil(lines.length / HYPER_FILE_PREVIEW_PART_LINES);
-  const [part, setPartState] = useState(() => Math.min(positionKey ? parts.get(positionKey) ?? 0 : 0, partCount - 1));
+  const [partState, setPartState] = useState(() => positionKey ? parts.get(positionKey) ?? 0 : 0);
+  // A file rewritten shorter can have fewer parts than the one shown.
+  const part = Math.min(partState, partCount - 1);
   const setPart = (next: number) => {
     setPartState(next);
     if (!positionKey) return;
@@ -124,6 +150,8 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     parts.set(positionKey, next);
     if (parts.size > 200) parts.delete(parts.keys().next().value!);
   };
+  // The kept part follows the clamp, so a file that grows again does not jump back to a part nobody chose.
+  useEffect(() => { if (partState !== part) setPart(part); });
   const first = part * HYPER_FILE_PREVIEW_PART_LINES;
   const count = Math.max(0, Math.min(HYPER_FILE_PREVIEW_PART_LINES, lines.length - first));
   const shown = useMemo(() => first === 0 && count === lines.length ? lines : lines.slice(first, first + count), [lines, first, count]);
@@ -227,23 +255,30 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
         const line = Number(row.dataset.line) - 1;
         const lineStart = starts[line]!;
         const lineEnd = starts[line + 1] ?? text.length;
-        for (let index = hyperFirstMatchFrom(matches.starts, lineStart); index < matches.starts.length && matches.starts[index]! < lineEnd; index++) {
-          const range = hyperTextRange(row, matches.starts[index]! - lineStart, Math.min(matches.ends[index]!, lineEnd) - lineStart);
+        const from = hyperFirstMatchFrom(matches.starts, lineStart);
+        let to = from;
+        while (to < matches.starts.length && matches.starts[to]! < lineEnd) to++;
+        // One walk of the row's text finds all its matches; a match past a cut line's drawn text has no range.
+        const ranges = hyperTextRanges(row, matches.starts.slice(from, to).map((start, offset) => [start - lineStart, Math.min(matches.ends[from + offset]!, lineEnd) - lineStart]));
+        for (const [offset, range] of ranges.entries()) {
           if (!range) continue;
           painted.push(range);
-          if (index === current) currentRange = range;
+          if (from + offset === current) currentRange = range;
         }
       }
     }
     hyperPaintFind(painted, currentRange);
     // The match itself is brought into view: down a long wrapped line, and across past the sticky line numbers.
+    // A match in the part of a cut line that is not drawn brings the line's cut note into view instead.
     if (pending) {
       revealed.current = { done: reveal, tries: 0 };
-      if (currentRange && scroll.current) {
+      const cutNote = () => root.querySelector(`[data-line="${hyperLineAt(starts, matches.starts[current]!) + 1}"]`)?.parentElement?.querySelector('.hfp-line__cut') ?? null;
+      const target = currentRange ?? (matches.starts[current] === undefined ? null : cutNote());
+      if (target && scroll.current) {
         // A scroll to the row still being reconciled would undo this one when the row's measured height arrives.
         virtual.cancelScroll();
         const view = scroll.current.getBoundingClientRect();
-        const box = currentRange.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
         const gutter = root.querySelector<HTMLElement>('.hfp-line__number')?.offsetWidth ?? 0;
         if (box.top < view.top || box.bottom > view.bottom) scroll.current.scrollTop += box.top - view.top - view.height / 3;
         if (box.left < view.left + gutter || box.right > view.right) scroll.current.scrollLeft += box.left - view.left - gutter - (view.width - gutter) / 3;
@@ -293,6 +328,14 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     event.clipboardData.setData('text/plain', copied);
     event.preventDefault();
   };
+  const onDragStart = (event: DragEvent<HTMLDivElement>) => {
+    const dragged = rows.current ? selection.copy(rows.current, text) : undefined;
+    if (dragged === undefined) return;
+    event.dataTransfer.setData('text/plain', dragged);
+    // The browser's HTML of the selection has only the mounted rows and the drawn part of cut lines.
+    event.dataTransfer.clearData('text/html');
+  };
+  const cutNotice = tr('hyperBots.preview.lineCut', { namedArgs: { count: MAX_LINE_CH.toLocaleString(locale) } });
 
   const number = (value: number) => value.toLocaleString(locale);
   const gutter = String(first + count).length + 1;
@@ -310,13 +353,14 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     <div ref={scroll} key={part} className={cn('hfp-source', wrap && 'is-wrapped')} dir="ltr" role="region" aria-label={label} tabIndex={0}
       style={{ '--hfp-gutter': `${gutter}ch`, '--hfp-longest': `${longest}ch` } as CSSProperties}
       onCopy={onCopy}
+      onDragStart={onDragStart}
       onPointerDown={event => selection.press(event.button !== 0 || event.shiftKey)}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={() => { if (rows.current) selection.sync(rows.current, text); }}>
       <div ref={rows} className="hfp-source__lines" style={{ height: virtual.getTotalSize() + 16 }}>
-        {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement} className="hfp-line"
+        {items.map(item => <div key={item.key} data-index={item.index} ref={virtual.measureElement} className={cn('hfp-line', shown[item.index]!.length > MAX_LINE_CH && 'is-cut')}
           style={{ transform: `translateY(${item.start + 8}px)` }}>
-          <Line number={first + item.index + 1} text={shown[item.index]!} tokens={highlighted?.[first + item.index]} prose={prose} />
+          <Line number={first + item.index + 1} text={shown[item.index]!} tokens={highlighted?.[first + item.index]} prose={prose} cutNotice={cutNotice} />
         </div>)}
       </div>
     </div>

@@ -120,7 +120,10 @@ export class HyperFilePreviewSelection {
       range.setStart(row, 0);
       range.setEnd(point.node, point.offset);
       const start = this.#starts[line] ?? this.#text.length;
-      return { inRow: true, offset: Math.min(start + range.toString().length, this.#lineEnd(line)) };
+      const column = range.toString().length;
+      // A cut row draws only the start of its line, so its end stands for the line's end.
+      if (row.dataset.cut !== undefined && column >= (row.textContent?.length ?? 0)) return { inRow: true, offset: this.#lineEnd(line) };
+      return { inRow: true, offset: Math.min(start + column, this.#lineEnd(line)) };
     }
     range.setStart(point.node, point.offset);
     const rows = [...mounted.rows];
@@ -251,16 +254,16 @@ export class HyperFilePreviewSelection {
     this.#draw(mounted);
   }
 
-  /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */
+  /**
+   * The selected text, for copy and drag, else `undefined`. It is always taken from the file: the browser's own
+   * copy misses rows that are not mounted and the blank lines between rows, and a cut line's tail.
+   */
   copy(root: HTMLElement, text: string) {
     this.#use(text);
     const mounted = this.#read(root, false);
     if (!mounted || !this.#ends) return undefined;
     const start = Math.min(this.#ends.anchor, this.#ends.focus);
     const end = Math.max(this.#ends.anchor, this.#ends.focus);
-    if (start === end) return undefined;
-    const whole = start === 0 && end === text.length;
-    if (!whole && start >= mounted.start && end <= mounted.end) return undefined;
-    return text.slice(start, end);
+    return start === end ? undefined : text.slice(start, end);
   }
 }

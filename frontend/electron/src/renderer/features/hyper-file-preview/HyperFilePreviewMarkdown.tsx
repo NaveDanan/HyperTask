@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import { useTr } from '@/i18n';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { HyperFilePreviewNotice } from './HyperFilePreviewChrome';
@@ -34,7 +34,8 @@ export function hyperRenderedMarkdown(text: string, limit = HYPER_FILE_PREVIEW_M
  * A Markdown file rendered: a leading YAML frontmatter block is hidden, '#…' links scroll to their heading inside the
  * preview, text can be selected, and the scroll position is kept per tab.
  */
-export default function HyperFilePreviewMarkdown({ text, label, positionKey }: { text: string; label: string; positionKey?: string }) {
+// Memoised: parsing a large file takes seconds, and the panel re-renders on every chat update.
+export default memo(function HyperFilePreviewMarkdown({ text, label, positionKey }: { text: string; label: string; positionKey?: string }) {
   const { tr } = useTr();
   const scroll = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => hyperRenderedMarkdown(text), [text]);
@@ -46,4 +47,4 @@ export default function HyperFilePreviewMarkdown({ text, label, positionKey }: {
       <HyperMarkdown content={content} directional fragmentLinks className="hfp-markdown" />
     </div>
   </>;
-}
+});

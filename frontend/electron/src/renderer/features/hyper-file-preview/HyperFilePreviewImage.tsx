@@ -17,13 +17,23 @@ const MAX_ZOOM = 8;
 /** Where an image `size` pixels long starts inside a pane `pane` pixels long: centred when it fits, after the padding when not. */
 const imageStart = (size: number, pane: number) => (Math.max(pane, size + PADDING * 2) - size) / 2;
 
-/** An image with zoom (5–800%), fit to the pane and actual size; Ctrl+wheel or pinch zooms, a drag pans, a click enlarges it. */
+/**
+ * An image with zoom (5–800%), fit to the pane and actual size; Ctrl+wheel or pinch zooms, a drag pans, a click enlarges it.
+ * An image that fails to load shows an error until the file is rewritten (a bot's edit, Refresh); the viewer then mounts
+ * afresh, so its size and gesture observers attach to its new pane.
+ */
 export default function HyperFilePreviewImage({ data, name }: { data: Uint8Array; name: string }) {
+  const { tr } = useTr();
+  const [failed, setFailed] = useState<Uint8Array | null>(null);
+  if (failed === data) return <HyperFilePreviewFailure message={tr('hyperBots.preview.imageError')} />;
+  return <HyperFilePreviewImageViewer data={data} name={name} onFailed={() => setFailed(data)} />;
+}
+
+function HyperFilePreviewImageViewer({ data, name, onFailed }: { data: Uint8Array; name: string; onFailed: () => void }) {
   const { tr } = useTr();
   const mimeType = MIME[name.slice(name.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
   const image = useMemo(() => new Blob([data as BlobPart], { type: mimeType }), [data, mimeType]);
   const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -72,7 +82,6 @@ export default function HyperFilePreviewImage({ data, name }: { data: Uint8Array
   };
   const gestures = useHyperImageGestures(ref, { zoomBy: (factor, point) => zoomTo(scale * factor, point), canPan: pannable });
 
-  if (failed) return <HyperFilePreviewFailure message={tr('hyperBots.preview.imageError')} />;
   return <>
     <div className="hfp-toolbar justify-between text-muted-foreground">
       <span className="tabular-nums" dir="ltr">{natural.width ? `${natural.width.toLocaleString()} × ${natural.height.toLocaleString()}` : tr('hyperBots.preview.loadingImage')}</span>
@@ -99,7 +108,7 @@ export default function HyperFilePreviewImage({ data, name }: { data: Uint8Array
             // A cached image has its size before onLoad runs, so it stays 0x0 until the fit is known instead of flashing at full size.
             style={natural.width ? { width, height } : { width: 0, height: 0 }}
             onLoad={event => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-            onError={() => setFailed(true)} />
+            onError={onFailed} />
         </button>}
       </div>
     </div>
