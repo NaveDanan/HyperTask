@@ -40,63 +40,141 @@ export function hyperFilePreviewDelimiter(file: { name: string }): ',' | '\t' | 
   return null;
 }
 
-/** Splits delimited text into rows, up to the limits; `truncated` says rows, columns or cells were cut. */
-export function hyperParseDelimited(
-  text: string,
-  delimiter: ',' | ';' | '\t',
-  limits: { maxRows: number; maxColumns: number; maxCellLength: number; detectCsv?: boolean } = { maxRows: 100, maxColumns: 30, maxCellLength: 2000 },
-) {
+export interface HyperDelimitedLimits { maxRows: number; maxColumns: number; maxCellLength: number; detectCsv?: boolean }
+
+/** Delimited text indexed by cell position; a cell's text is read only when asked for, so a 16 MB file indexes quickly. */
+export interface HyperDelimitedIndex {
+  readonly rows: number;
+  /** The most cells in any row, at most `maxColumns`. */
+  readonly columns: number;
+  /** Rows, columns or cells were cut, or a quote was never closed. */
+  readonly truncated: boolean;
+  cell(row: number, column: number): string;
+  row(row: number): string[];
+}
+
+const QUOTE = 34, CR = 13, LF = 10;
+
+/** Positions of rows and cells, up to the limits; `cell` unquotes and cuts a cell when it is read. */
+export function hyperIndexDelimited(text: string, delimiter: ',' | ';' | '\t', limits: HyperDelimitedLimits): HyperDelimitedIndex {
   if (delimiter === ',' && limits.detectCsv !== false) delimiter = hyperCsvDelimiter(text);
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  let truncated = false;
-  let rowStart = text.charCodeAt(0) === 0xfeff ? 1 : 0;
-  const endCell = () => {
-    if (cell.length > limits.maxCellLength) {
-      let end = limits.maxCellLength;
-      const before = cell.charCodeAt(end - 1);
-      const after = cell.charCodeAt(end);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-      cell = cell.slice(0, end);
-      truncated = true;
-    }
-    if (row.length < limits.maxColumns) row.push(cell);
-    else truncated = true;
-    cell = '';
+  const separator = delimiter.charCodeAt(0);
+  // Each kept cell is a [start, end) pair of text offsets; rowStarts[r] is the first cell of row r.
+  let cells = new Uint32Array(1024);
+  let rowStarts = new Uint32Array(256);
+  let cellCount = 0, rowCount = 0, columns = 0, rowCells = 0;
+  let cellStart = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let rowStart = cellStart, contentLength = 0, quoted = false, truncated = false;
+  const endCell = (end: number) => {
+    if (contentLength > limits.maxCellLength) truncated = true;
+    if (rowCells < limits.maxColumns) {
+      if (cellCount * 2 + 2 > cells.length) cells = grow(cells);
+      cells[cellCount * 2] = cellStart;
+      cells[cellCount * 2 + 1] = end;
+      cellCount++;
+      rowCells++;
+    } else truncated = true;
+    contentLength = 0;
   };
-  for (let index = rowStart; index < text.length; index++) {
-    const char = text[index];
-    if (char === '"') {
-      if (quoted && text[index + 1] === '"') {
-        if (cell.length <= limits.maxCellLength) cell += '"';
-        else truncated = true;
+  const endRow = () => {
+    if (rowCount + 2 > rowStarts.length) rowStarts = grow(rowStarts);
+    rowStarts[++rowCount] = cellCount;
+    if (rowCells > columns) columns = rowCells;
+    rowCells = 0;
+  };
+  for (let index = cellStart; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code === QUOTE) {
+      if (quoted && text.charCodeAt(index + 1) === QUOTE) {
+        contentLength++;
         index++;
         continue;
       }
-      if (quoted || cell === '') {
+      if (quoted || contentLength === 0) {
         quoted = !quoted;
         continue;
       }
     }
-    if (!quoted && (char === delimiter || char === '\n' || char === '\r')) {
-      endCell();
-      if (char !== delimiter) {
-        rows.push(row);
-        row = [];
-        if (char === '\r' && text[index + 1] === '\n') index++;
-        rowStart = index + 1;
-        if (rows.length === limits.maxRows) return { rows, truncated: truncated || index < text.length - 1 };
+    if (!quoted && (code === separator || code === LF || code === CR)) {
+      endCell(index);
+      cellStart = index + 1;
+      if (code !== separator) {
+        endRow();
+        if (code === CR && text.charCodeAt(index + 1) === LF) index++;
+        cellStart = rowStart = index + 1;
+        if (rowCount === limits.maxRows) {
+          truncated ||= index < text.length - 1;
+          break;
+        }
       }
-    } else if (cell.length <= limits.maxCellLength) cell += char;
-    else truncated = true;
+    } else contentLength++;
   }
-  if (rowStart < text.length) {
-    endCell();
-    rows.push(row);
+  if (rowCount < limits.maxRows && rowStart < text.length) {
+    endCell(text.length);
+    endRow();
   }
-  return { rows, truncated: truncated || quoted };
+  truncated ||= quoted;
+  const cell = (row: number, column: number) => {
+    if (row < 0 || row >= rowCount || column < 0) return '';
+    const at = rowStarts[row]! + column;
+    if (at >= rowStarts[row + 1]!) return '';
+    return readCell(text, cells[at * 2]!, cells[at * 2 + 1]!, limits.maxCellLength);
+  };
+  return {
+    rows: rowCount,
+    columns,
+    truncated,
+    cell,
+    row: row => Array.from({ length: row >= 0 && row < rowCount ? rowStarts[row + 1]! - rowStarts[row]! : 0 }, (_, column) => cell(row, column)),
+  };
+}
+
+function grow(array: Uint32Array) {
+  const next = new Uint32Array(array.length * 2);
+  next.set(array);
+  return next;
+}
+
+/** A cell's text: quotes open only at its start, a doubled quote inside them is one quote, and it is cut at `max` characters. */
+function readCell(text: string, start: number, end: number, max: number) {
+  let cell: string;
+  // A cell that does not start with a quote never opens one, so its text is the slice.
+  if (text.charCodeAt(start) !== QUOTE) cell = text.slice(start, end);
+  else {
+    cell = '';
+    let quoted = false;
+    // Past the cut nothing more is shown, so a huge quoted cell is not decoded whole.
+    for (let index = start; index < end && cell.length <= max; index++) {
+      const char = text[index]!;
+      if (char === '"') {
+        if (quoted && text[index + 1] === '"') {
+          cell += '"';
+          index++;
+          continue;
+        }
+        if (quoted || cell === '') {
+          quoted = !quoted;
+          continue;
+        }
+      }
+      cell += char;
+    }
+  }
+  if (cell.length <= max) return cell;
+  // The cut never splits a surrogate pair.
+  const before = cell.charCodeAt(max - 1);
+  const after = cell.charCodeAt(max);
+  return cell.slice(0, before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff ? max - 1 : max);
+}
+
+/** Splits delimited text into rows, up to the limits; `truncated` says rows, columns or cells were cut. */
+export function hyperParseDelimited(
+  text: string,
+  delimiter: ',' | ';' | '\t',
+  limits: HyperDelimitedLimits = { maxRows: 100, maxColumns: 30, maxCellLength: 2000 },
+) {
+  const index = hyperIndexDelimited(text, delimiter, limits);
+  return { rows: Array.from({ length: index.rows }, (_, row) => index.row(row)), truncated: index.truncated };
 }
 
 /** Semicolons win only when they are consistent across the first two records and commas are not. */

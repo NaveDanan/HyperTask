@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
 import { HyperCitation } from './citations';
+import { hyperRehypeHeadingIds } from './HyperMarkdownFragments';
 import { useTr } from '@/i18n';
 type MarkdownRoot = Extract<NonNullable<Parameters<AllowElement>[2]>, { type: 'root' }>;
 type MarkdownNode = MarkdownRoot['children'][number];
@@ -128,6 +129,8 @@ function directionalMarkdown() {
 }
 
 const directionalRehypePlugins = [...Object.values(defaultRehypePlugins), directionalMarkdown];
+const fragmentRehypePlugins = [...Object.values(defaultRehypePlugins), hyperRehypeHeadingIds];
+const directionalFragmentRehypePlugins = [...directionalRehypePlugins, hyperRehypeHeadingIds];
 
 /** Streamdown's own controls (copy code, table downloads, link prompts) in the owner's language; English is its fallback. */
 export function hyperMarkdownTranslations(tr: (key: string) => string): StreamdownTranslations {
@@ -138,15 +141,21 @@ export function hyperMarkdownTranslations(tr: (key: string) => string): Streamdo
   })) as unknown as StreamdownTranslations;
 }
 
-export interface HyperMarkdownProps { content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void }
-export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink }: HyperMarkdownProps) {
+export interface HyperMarkdownProps {
+  content: string; preserveLineBreaks?: boolean; directional?: boolean; className?: string; onOpenLink?: (href: string) => void;
+  /** A document of its own (the file preview): headings get ids and '#…' links scroll to them. Chat leaves '#…' links as text. */
+  fragmentLinks?: boolean;
+}
+export function HyperMarkdown({ content, preserveLineBreaks = false, directional = false, className, onOpenLink, fragmentLinks = false }: HyperMarkdownProps) {
   const { tr } = useTr();
   // Word wrap and the code size of the Appearance settings (styles/appearance-typography.css) apply here.
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
-  return <Streamdown
+  const markdown = <Streamdown
     plugins={{ code }}
+    // A document is parsed whole, so heading ids are unique across it; chat keeps streaming.
+    mode={fragmentLinks ? 'static' : undefined}
     translations={hyperMarkdownTranslations(tr)}
-    rehypePlugins={directional ? directionalRehypePlugins : undefined}
+    rehypePlugins={fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined}
     skipHtml
     // Model and tool text cannot initiate passive resource requests or image preloads.
     urlTransform={(url, key, node) => node.tagName === 'img' || ['src', 'srcSet', 'srcset', 'poster'].includes(key) ? undefined : url}
@@ -154,7 +163,9 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
     className={cn('hyper-markdown min-w-0 break-words text-sm [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-3 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:p-2', wordWrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : '[&_pre]:whitespace-pre', preserveLineBreaks && 'whitespace-pre-line', directional && 'hyper-markdown-directional', className)}
     components={{
       img: ({ alt }) => <span className="text-muted-foreground" data-hyper-markdown-image="blocked">{alt || tr('hyperOpenBot.transcript.imageNotDisplayed')}</span>,
-      a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink}>{children}</HyperCitation>,
+      a: ({ href, children }) => <HyperCitation href={href ?? ''} onOpenLink={onOpenLink} fragmentLinks={fragmentLinks}>{children}</HyperCitation>,
     }}
   >{content}</Streamdown>;
+  // Fragment links look for their target only inside this wrapper.
+  return fragmentLinks ? <div data-hyper-markdown-fragments="" className="contents">{markdown}</div> : markdown;
 }

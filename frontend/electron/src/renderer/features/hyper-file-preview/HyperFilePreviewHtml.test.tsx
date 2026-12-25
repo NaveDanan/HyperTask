@@ -88,18 +88,18 @@ it('renders an HTML file as an isolated page by default, with a source toggle', 
   expect(byLabel(root, 'Show rendered page')).not.toBeNull();
 });
 
-it('renders the whole file, not the 1 MB the source view shows, and does not say it was cut', async () => {
+it('renders the whole file, not the part the source view shows, and does not say it was cut', async () => {
   const page = '<p>' + 'a'.repeat(HYPER_FILE_PREVIEW_TEXT_BYTES) + '</p><p id="end">end</p>';
   const open = bridge(async () => ({ ok: true, value: { url: HYPER_HTML_PREVIEW_ORIGIN + 'k2' } }));
   const root = await mount(['big.htm'], fakeApi({ 'big.htm': page }));
   expect(open.mock.calls[0]![0].html).toBe(page);
-  expect(root.textContent).not.toContain('Preview limited to the first 1 MB');
-  // Copy would take only the first 1 MB of a page that shows in full, so it waits for the source view.
+  expect(root.textContent).not.toContain('Preview limited to the first 16 MB');
+  // Copy would take only the first 16 MB of a page that shows in full, so it waits for the source view.
   expect(byLabel(root, 'Copy contents')).toBeNull();
   expect(byLabel(root, 'Copy preview')).toBeNull();
   await act(async () => byLabel(root, 'Show HTML source')!.click());
   await settle();
-  expect(root.textContent).toContain('Preview limited to the first 1 MB');
+  expect(root.textContent).toContain('Preview limited to the first 16 MB');
   expect(byLabel(root, 'Copy preview')).not.toBeNull();
 });
 

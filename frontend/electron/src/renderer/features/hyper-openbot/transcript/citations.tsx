@@ -2,6 +2,7 @@
 import { File, FileText, Presentation, Table2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTr } from '@/i18n';
+import { hyperHandleMarkdownFragmentClick } from './HyperMarkdownFragments';
 const DRIVE_KINDS = [
   { match: "/document/", icon: FileText, label: "Doc" },
   { match: "/spreadsheets/", icon: Table2, label: "Sheet" },
@@ -50,6 +51,8 @@ export interface HyperCitationProps {
   href: string;
   children: ReactNode;
   onOpenLink?: (href: string) => void;
+  /** '#…' links scroll within their rendered document (HyperMarkdown fragmentLinks); otherwise they stay text. */
+  fragmentLinks?: boolean;
 }
 /** Only absolute HTTP(S) and mail links may leave model-generated content. */
 export function hyperSafeHref(href: string): string | undefined {
@@ -58,8 +61,11 @@ export function hyperSafeHref(href: string): string | undefined {
     return ['https:', 'http:', 'mailto:'].includes(url.protocol) ? url.href : undefined;
   } catch { return undefined; }
 }
-export function HyperCitation({ href, children, onOpenLink }: HyperCitationProps) {
+export function HyperCitation({ href, children, onOpenLink, fragmentLinks }: HyperCitationProps) {
   const { tr } = useTr();
+  if (fragmentLinks && href.length > 1 && href.startsWith('#')) {
+    return <a href={href} onClick={event => hyperHandleMarkdownFragmentClick(event, href)} className="underline underline-offset-2 hover:no-underline"><bdi>{children}</bdi></a>;
+  }
   const safe = hyperSafeHref(href);
   // A link's label is isolated (bdi), so a URL label keeps its own punctuation inside Hebrew text ("…/report?" ends with
   // its question mark) and the sentence around it keeps its order.

@@ -18,7 +18,7 @@ type HyperHtmlPage = { readonly data: Uint8Array; readonly url?: string; readonl
  */
 export default function HyperFilePreviewHtml({ data, name }: { readonly data: Uint8Array; readonly name: string }) {
   const { tr } = useTr();
-  // The whole file renders (reads are already capped), not only the first 1 MB the source view shows.
+  // The whole file renders (reads are already capped), not only the part the source view shows.
   const html = useMemo(() => new TextDecoder('utf-8').decode(data), [data]);
   const [page, setPage] = useState<HyperHtmlPage | null>(null);
   const [retry, setRetry] = useState(0);
