@@ -1,6 +1,6 @@
 // Ported from t3code (apps/web/src/components/files/AttachmentFilePreview.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronRight, Code2, Copy, Download, Eye, ExternalLink, FolderOpen, RefreshCw, Table2, WrapText } from 'lucide-react';
+import { Check, ChevronRight, Code2, Copy, Download, Eye, ExternalLink, FolderOpen, FolderTree, RefreshCw, Table2, WrapText } from 'lucide-react';
 import { toast } from 'sonner';
 import { HYPER_BOT_FILE_GONE, HYPER_BOT_PREVIEW_BYTES, hyperBotLaunchesCopy, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { HyperBotsApi } from '@shared/HyperBots';
@@ -13,6 +13,8 @@ import { HyperBotFileNameText } from '@/features/hyper-bots/HyperBotFileCard';
 import { Button } from '@/components/ui/button';
 import { HyperFilePreviewAction, HyperFilePreviewFailure, HyperFilePreviewLoading, HyperFilePreviewNotice } from './HyperFilePreviewChrome';
 import { hyperDecodePreviewText, hyperFilePreviewDelimiter, hyperFilePreviewExtension, hyperFilePreviewKind } from './HyperFilePreviewKind';
+import type { HyperFilePreviewEntry, HyperFilePreviewFiles } from './HyperFilePreviewFiles';
+import { HyperFilePreviewFolderMenu } from './HyperFilePreviewFolderMenu';
 import { HYPER_FILE_PREVIEW_RENDERERS } from './HyperFilePreviewRenderers';
 import HyperFilePreviewHtml, { hyperFilePreviewIsHtml } from './HyperFilePreviewHtml';
 import type { HyperFilePreviewTab } from './HyperFilePreviewStore';
@@ -91,7 +93,7 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
   return true;
 };
 
-export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: {
+export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, files, onOpenEntry, explorer }: {
   tab: HyperFilePreviewTab;
   /** Changes when the bot may have changed files, so the file is read again. */
   refreshKey?: string;
@@ -99,6 +101,11 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
   /** Where the file lives, shown before its name (the bot's files, a project, memory or soul). */
   origin: string;
   onPatch: (patch: Pick<HyperFilePreviewTab, 'rendered' | 'wrap'>) => void;
+  /** The conversation's files: the folder breadcrumb lists the files beside this one. */
+  files?: HyperFilePreviewFiles;
+  onOpenEntry?: (entry: HyperFilePreviewEntry) => void;
+  /** Shows or hides the file list beside the file. */
+  explorer?: { open: boolean; onToggle: () => void };
 }) {
   const { tr } = useTr();
   const locale = useI18nStore(state => state.locale);
@@ -186,40 +193,50 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
         ? tr('hyperBots.preview.noPreviewHelpNamed', { namedArgs: { extension } })
         : tr('hyperBots.preview.noPreviewHelp')}</p>
       <div className="flex gap-2">
-        <Button type="button" size="sm" disabled={!!busy} onClick={launch}><ExternalLink aria-hidden="true" />{tr('hyperBots.preview.open')}</Button>
+        {/* Types that do not open as a copy only show in their folder (a rule in main), so the button says so. */}
+        {hyperBotLaunchesCopy(name)
+          ? <Button type="button" size="sm" disabled={!!busy} onClick={launch}><ExternalLink aria-hidden="true" />{tr('hyperBots.preview.openDefault')}</Button>
+          : <Button type="button" size="sm" disabled={!!busy} onClick={reveal}><FolderOpen aria-hidden="true" />{tr('hyperBots.preview.reveal')}</Button>}
         <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={save}><Download aria-hidden="true" />{tr('hyperBots.preview.save')}</Button>
       </div>
     </div>;
 
   return <div className="hfp-file" data-preview-kind={kind}>
-    <div className="hfp-subheader" data-surface-subheader>
-      <div className="hfp-crumbs">
-        <bdi className="hfp-crumbs__origin" dir="auto">{origin}</bdi>
-        <ChevronRight className="hfp-crumbs__sep hyper-mirror-icon" aria-hidden="true" />
-        <span className="hfp-crumbs__name" aria-current="page"><HyperBotFileNameText name={name} /></span>
-        {size !== undefined && size > 0 && <bdi className="hfp-crumbs__size" dir="ltr">{hyperFilePreviewSize(size, locale)}</bdi>}
+    <div className="hfp-file__top">
+      <div className="hfp-subheader" data-surface-subheader>
+        <div className="hfp-crumbs">
+          <bdi className="hfp-crumbs__origin" dir="auto">{origin}</bdi>
+          {files && onOpenEntry && files.covers(tab.target)
+            ? <HyperFilePreviewFolderMenu files={files} folder={origin} target={target} onOpen={onOpenEntry} />
+            : <ChevronRight className="hfp-crumbs__sep hyper-mirror-icon" aria-hidden="true" />}
+          <span className="hfp-crumbs__name" aria-current="page"><HyperBotFileNameText name={name} /></span>
+          {size !== undefined && size > 0 && <bdi className="hfp-crumbs__size" dir="ltr">{hyperFilePreviewSize(size, locale)}</bdi>}
+        </div>
+        {renderedMode && <HyperFilePreviewAction
+          label={tr(HYPER_FILE_PREVIEW_TOGGLE[renderedMode][rendered ? 0 : 1])}
+          pressed={rendered} onPress={() => onPatch({ rendered: !rendered })}>
+          {rendered ? <Code2 className="size-3.5" /> : renderedMode === 'table' ? <Table2 className="size-3.5" /> : <Eye className="size-3.5" />}
+        </HyperFilePreviewAction>}
+        {showsSource && <HyperFilePreviewAction label={wrap ? tr('hyperBots.preview.wrapOff') : tr('hyperBots.preview.wrapOn')} pressed={wrap} onPress={() => onPatch({ wrap: !wrap })}>
+          <WrapText className="size-3.5" />
+        </HyperFilePreviewAction>}
+        {content && !htmlCut && <HyperFilePreviewAction label={copied ? tr('hyperBots.preview.copied') : content.truncated ? tr('hyperBots.preview.copyPreview') : tr('hyperBots.preview.copy')} onPress={copy}>
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        </HyperFilePreviewAction>}
+        <HyperFilePreviewAction label={tr('hyperBots.preview.refresh')} disabled={reading} onPress={() => setRetry(value => value + 1)}>
+          <RefreshCw className={cn('size-3.5', reading && file !== null && 'animate-spin')} />
+        </HyperFilePreviewAction>
+        <HyperFilePreviewAction label={busy === 'save' ? tr('hyperBots.preview.saving') : tr('hyperBots.preview.save')} disabled={!!busy} onPress={save}><Download className="size-3.5" /></HyperFilePreviewAction>
+        {/* Scripts, code and other types only show in their folder, which Show in folder already does. */}
+        {hyperBotLaunchesCopy(name) && <HyperFilePreviewAction label={tr('hyperBots.preview.openDefault')} disabled={!!busy} onPress={launch}><ExternalLink className="size-3.5" /></HyperFilePreviewAction>}
+        <HyperFilePreviewAction label={tr('hyperBots.preview.reveal')} disabled={!!busy} onPress={reveal}><FolderOpen className="size-3.5" /></HyperFilePreviewAction>
+        {explorer && <HyperFilePreviewAction label={explorer.open ? tr('hyperBots.preview.hideExplorer') : tr('hyperBots.preview.showExplorer')} pressed={explorer.open} onPress={explorer.onToggle}>
+          <FolderTree className="size-3.5" />
+        </HyperFilePreviewAction>}
       </div>
-      {renderedMode && <HyperFilePreviewAction
-        label={tr(HYPER_FILE_PREVIEW_TOGGLE[renderedMode][rendered ? 0 : 1])}
-        pressed={rendered} onPress={() => onPatch({ rendered: !rendered })}>
-        {rendered ? <Code2 className="size-3.5" /> : renderedMode === 'table' ? <Table2 className="size-3.5" /> : <Eye className="size-3.5" />}
-      </HyperFilePreviewAction>}
-      {showsSource && <HyperFilePreviewAction label={wrap ? tr('hyperBots.preview.wrapOff') : tr('hyperBots.preview.wrapOn')} pressed={wrap} onPress={() => onPatch({ wrap: !wrap })}>
-        <WrapText className="size-3.5" />
-      </HyperFilePreviewAction>}
-      {content && !htmlCut && <HyperFilePreviewAction label={copied ? tr('hyperBots.preview.copied') : content.truncated ? tr('hyperBots.preview.copyPreview') : tr('hyperBots.preview.copy')} onPress={copy}>
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </HyperFilePreviewAction>}
-      <HyperFilePreviewAction label={tr('hyperBots.preview.refresh')} disabled={reading} onPress={() => setRetry(value => value + 1)}>
-        <RefreshCw className={cn('size-3.5', reading && file !== null && 'animate-spin')} />
-      </HyperFilePreviewAction>
-      <HyperFilePreviewAction label={busy === 'save' ? tr('hyperBots.preview.saving') : tr('hyperBots.preview.save')} disabled={!!busy} onPress={save}><Download className="size-3.5" /></HyperFilePreviewAction>
-      {/* Scripts, code and other types only show in their folder, which Show in folder already does. */}
-      {hyperBotLaunchesCopy(name) && <HyperFilePreviewAction label={tr('hyperBots.preview.openDefault')} disabled={!!busy} onPress={launch}><ExternalLink className="size-3.5" /></HyperFilePreviewAction>}
-      <HyperFilePreviewAction label={tr('hyperBots.preview.reveal')} disabled={!!busy} onPress={reveal}><FolderOpen className="size-3.5" /></HyperFilePreviewAction>
+      {file?.ok && file.changed && <HyperFilePreviewNotice>{tr('hyperBots.preview.changedSinceReply')}</HyperFilePreviewNotice>}
+      {content?.truncated && !(renderedMode === 'html' && rendered) && <HyperFilePreviewNotice>{tr('hyperBots.preview.truncated', { namedArgs: { size: (size ?? 0).toLocaleString(locale) } })}</HyperFilePreviewNotice>}
     </div>
-    {file?.ok && file.changed && <HyperFilePreviewNotice>{tr('hyperBots.preview.changedSinceReply')}</HyperFilePreviewNotice>}
-    {content?.truncated && !(renderedMode === 'html' && rendered) && <HyperFilePreviewNotice>{tr('hyperBots.preview.truncated', { namedArgs: { size: (size ?? 0).toLocaleString(locale) } })}</HyperFilePreviewNotice>}
-    {body}
+    <div className="hfp-file__body">{body}</div>
   </div>;
 }

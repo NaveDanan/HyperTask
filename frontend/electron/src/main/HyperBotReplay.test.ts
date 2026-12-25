@@ -908,6 +908,20 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(reply?.botDraft).toBe('The letter is clean.');
   }, 120_000);
 
+  it('keeps what the pages of a draft lost on a text edit of that draft, whose pages are compared with the draft', async () => {
+    const fix = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter-he.docx', outputName: 'final.docx', destination: 'bot', replacements: { 'שלום דנה,': 'שלום דנה!' } } };
+    const border = { level: 'fault', code: 'page_border_lost', block: '', part: 'pages', text: '', message: 'The page border of the original is gone.', value: 'border' };
+    const tamper = (tool: string, args: Record<string, unknown>, value: unknown) => {
+      if (tool !== 'bot_artifact_edit' || args.outputName !== 'English-letter-he.docx') return value;
+      const result = value as { review?: { version: number; findings: unknown[] } };
+      return { ...result, review: { version: 1, sha256: '', ...result.review, findings: [...(result.review?.findings ?? []), border] } };
+    };
+    const { reply } = await attached(request, [plainHebrew, translateByIds(), fix, 'The letter is ready.'], { tamper });
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['final.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'final.docx', faults: [expect.objectContaining({ code: 'page_border_lost' })] })]);
+    expect(reply?.text).toContain('- Its pages lost the page border of the original.');
+  }, 120_000);
+
   it('checks only the attached file asked to be translated for lines left in the source language', async () => {
     const uploads = [{ name: 'English-letter.docx' }, { name: 'report.docx' }];
     const ask = 'Translate English-letter.docx into Hebrew and keep the design; also fix the typo in report.docx, keeping report.docx in English.';

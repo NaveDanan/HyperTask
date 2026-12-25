@@ -9,6 +9,7 @@ import { hyperRunTabShortcut } from '@/features/home/HyperTabShortcuts';
 import { HyperFilePreviewPanel } from './HyperFilePreviewPanel';
 import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as A, useHyperFilePreviewStore, type HyperFilePreviewPanelState } from './HyperFilePreviewStore';
 import { hyperFilePreviewMessageKey, type HyperFilePreviewApi } from './HyperFilePreviewView';
+import type { HyperFilePreviewEntry, HyperFilePreviewFiles } from './HyperFilePreviewFiles';
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,16 +39,19 @@ function fakeApi(files: Record<string, string>): HyperFilePreviewApi & { [K in k
 let state: HyperFilePreviewPanelState = HYPER_FILE_PREVIEW_EMPTY;
 let setRefreshKey: (key: string) => void = () => {};
 let changePanel: (change: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState) => void = () => {};
-async function mount(names: (string | HyperBotFileTarget)[], api: HyperFilePreviewApi, options: { mode?: 'inline' | 'sheet'; direction?: 'ltr' | 'rtl'; maximized?: boolean; before?: ReactNode } = {}) {
-  const initial = A.setMaximized(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, typeof name === 'string' ? { botId: 'scout', name } : name), HYPER_FILE_PREVIEW_EMPTY), options.maximized ?? false);
+let setFiles: (files: HyperFilePreviewFiles) => void = () => {};
+async function mount(names: (string | HyperBotFileTarget)[], api: HyperFilePreviewApi, options: { mode?: 'inline' | 'sheet'; direction?: 'ltr' | 'rtl'; maximized?: boolean; before?: ReactNode; files?: HyperFilePreviewFiles } = {}) {
+  const initial = A.setOpen(A.setMaximized(names.reduce<HyperFilePreviewPanelState>((panel, name) => A.open(panel, typeof name === 'string' ? { botId: 'scout', name } : name), HYPER_FILE_PREVIEW_EMPTY), options.maximized ?? false), true);
   function Harness() {
     const [panel, setPanel] = useState(initial);
     const [refreshKey, setKey] = useState('0');
+    const [files, setFilesState] = useState(options.files);
     setRefreshKey = setKey;
+    setFiles = setFilesState;
     changePanel = setPanel;
     state = panel;
     return <div dir={options.direction ?? 'ltr'}>{options.before}<HyperFilePreviewPanel panel={panel} mode={options.mode ?? 'inline'} direction={options.direction ?? 'ltr'} api={api}
-      originOf={() => 'Bot files'} measureRow={() => 2000} update={change => setPanel(change)} refreshKey={refreshKey} /></div>;
+      originOf={() => 'Bot files'} measureRow={() => 2000} update={change => setPanel(change)} refreshKey={refreshKey} {...(files && { files })} /></div>;
   }
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -58,12 +62,15 @@ async function mount(names: (string | HyperBotFileTarget)[], api: HyperFilePrevi
   return container;
 }
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
+/** Waits for lazily loaded content, which can take longer than a few turns on a busy machine. */
+const until = async (ready: () => unknown) => { for (let i = 0; i < 100 && !ready(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
 const byLabel = (root: ParentNode, label: string) => root.querySelector<HTMLElement>(`[aria-label="${label}"]`);
 const tabNames = (root: ParentNode) => [...root.querySelectorAll('.hfp-tab__name')].map(node => node.textContent);
 
 it('shows the active text file with line numbers, its size, and copy, save, open and show-in-folder actions', async () => {
   const api = fakeApi({ 'a.txt': 'first\nsecond\n', 'b.docx': 'PK' });
   const root = await mount(['b.docx', 'a.txt'], api);
+  await until(() => root.querySelector('.hfp-line__number'));
   expect(tabNames(root)).toEqual(['b.docx', 'a.txt']);
   expect(api.readFile).toHaveBeenCalledWith({ botId: 'scout', name: 'a.txt' });
   expect([...root.querySelectorAll('.hfp-line__number')].map(node => node.textContent)).toEqual(['1', '2']);
@@ -83,14 +90,161 @@ it('offers to open a copy only for files that open as a copy; code shows in its 
   expect(byLabel(root, 'Show in folder')).not.toBeNull();
 });
 
-it('shows a clear fallback with Open for a type without a renderer', async () => {
+it('shows a clear fallback for a type without a renderer, whose button says it shows the file in its folder', async () => {
   const api = fakeApi({ 'b.zip': 'PK' });
   const root = await mount(['b.zip'], api);
   expect(root.textContent).toContain('No preview for this file');
   expect(root.textContent).toContain('Open it in an app that supports zip files.');
-  const open = [...root.querySelectorAll('button')].find(button => button.textContent === 'Open')!;
-  await act(async () => open.click());
-  expect(api.launchFile).toHaveBeenCalledWith({ botId: 'scout', name: 'b.zip' });
+  const fallback = root.querySelector('.hfp-fallback')!;
+  expect([...fallback.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Show in folder', 'Save file']);
+  await act(async () => [...fallback.querySelectorAll('button')][0]!.click());
+  expect(api.revealFile).toHaveBeenCalledWith({ botId: 'scout', name: 'b.zip' });
+  expect(api.launchFile).not.toHaveBeenCalled();
+});
+
+const project = '44444444-4444-4444-8444-444444444444';
+function fakeFiles(entries: HyperFilePreviewEntry[] | null, extra: Partial<HyperFilePreviewFiles> = {}): HyperFilePreviewFiles {
+  return { label: 'Scout', entries, loading: false, errorKey: null, covers: target => !!target.projectId || target.botId === 'scout', refresh: vi.fn(), ...extra };
+}
+const listed = [
+  { folder: [], target: { botId: 'scout', name: 'a.txt' }, size: 1 },
+  { folder: [], target: { botId: 'scout', name: 'b.txt' }, size: 1 },
+  { folder: ['Launch'], target: { botId: 'scout', name: 'plan.md', projectId: project, projectName: 'Launch' }, size: 6 },
+];
+const treeRows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+const rowNames = (root: ParentNode) => treeRows(root).map(row => row.textContent);
+const press = (node: Element, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+
+it('with no file open, the panel lists the conversation\'s files; a file opens beside the list, which can be hidden', async () => {
+  const api = fakeApi({ 'a.txt': 'a', 'b.txt': 'b', 'plan.md': '# Plan' });
+  const files = fakeFiles(listed);
+  const root = await mount([], api, { files });
+  expect(state.open).toBe(true);
+  const explorer = byLabel(root, 'File explorer')!;
+  expect(explorer.classList.contains('is-fill')).toBe(true);
+  expect(byLabel(root, 'Scout files')?.getAttribute('role')).toBe('tree');
+  expect(rowNames(root)).toEqual(['Launch', 'a.txt', 'b.txt']);
+  await act(async () => treeRows(root)[0]!.click());
+  expect(rowNames(root)).toEqual(['Launch', 'plan.md', 'a.txt', 'b.txt']);
+  await act(async () => treeRows(root)[1]!.click());
+  await settle();
+  expect(tabNames(root)).toEqual(['plan.md']);
+  expect(api.readFile).toHaveBeenLastCalledWith({ botId: 'scout', name: 'plan.md', projectId: project, projectName: 'Launch' });
+  // The list is now a column beside the file, with the file on show selected.
+  expect(byLabel(root, 'File explorer')!.classList.contains('is-column')).toBe(true);
+  expect(treeRows(root)[1]!.getAttribute('aria-selected')).toBe('true');
+  await act(async () => byLabel(root, 'Hide file explorer')!.click());
+  expect(byLabel(root, 'File explorer')).toBeNull();
+  expect(localStorage.getItem('hypertask.hyperFilePreview.explorerOpen')).toBe('false');
+  await act(async () => byLabel(root, 'Show file explorer')!.click());
+  expect(byLabel(root, 'File explorer')).not.toBeNull();
+  // Searching opens every folder that has a match.
+  const search = byLabel(root, 'Search Scout files') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'B.T');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(rowNames(root)).toEqual(['b.txt']);
+  await press(search, 'Escape');
+  expect(rowNames(root)).toEqual(['Launch', 'plan.md', 'a.txt', 'b.txt']);
+});
+
+it('a refreshed list keeps a folder the owner closed closed; a newly shown file opens its folder again', async () => {
+  const api = fakeApi({ 'plan.md': '# Plan', 'a.txt': 'a' });
+  const root = await mount([{ botId: 'scout', name: 'plan.md', projectId: project }], api, { files: fakeFiles(listed) });
+  expect(rowNames(root)).toEqual(['Launch', 'plan.md', 'a.txt', 'b.txt']);
+  await act(async () => treeRows(root)[0]!.click());
+  expect(rowNames(root)).toEqual(['Launch', 'a.txt', 'b.txt']);
+  await act(async () => setFiles(fakeFiles(listed.map(entry => ({ ...entry })))));
+  await settle();
+  expect(rowNames(root)).toEqual(['Launch', 'a.txt', 'b.txt']);
+  await act(async () => treeRows(root)[1]!.click());
+  await settle();
+  await act(async () => changePanel(current => A.activate(current, current.tabs[0]!.id)));
+  await settle();
+  expect(rowNames(root)).toEqual(['Launch', 'plan.md', 'a.txt', 'b.txt']);
+});
+
+it('too narrow for both, the list covers the file while asked for and goes once a file is picked', async () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('hfp-stage') ? 380 : 0; });
+  onTestFinished(() => width.mockRestore());
+  const api = fakeApi({ 'a.txt': 'a', 'b.txt': 'b' });
+  const root = await mount(['a.txt'], api, { files: fakeFiles(listed) });
+  expect(byLabel(root, 'File explorer')).toBeNull();
+  await act(async () => byLabel(root, 'Show file explorer')!.click());
+  expect(byLabel(root, 'File explorer')!.classList.contains('is-over')).toBe(true);
+  expect(root.querySelector('.hfp-stage')!.classList.contains('is-listing')).toBe(true);
+  const picked = treeRows(root).find(row => row.textContent === 'b.txt')!;
+  picked.focus();
+  await act(async () => picked.click());
+  await settle();
+  expect(tabNames(root)).toEqual(['a.txt', 'b.txt']);
+  expect(byLabel(root, 'File explorer')).toBeNull();
+  // Focus goes to the picked file's tab, as the row it was on is gone.
+  expect(document.activeElement?.getAttribute('role')).toBe('tab');
+  expect(document.activeElement?.textContent).toBe('b.txt');
+  // The choice for wider panels is not touched.
+  expect(localStorage.getItem('hypertask.hyperFilePreview.explorerOpen')).toBeNull();
+});
+
+it('says when there are no files, and offers to retry a list that failed', async () => {
+  const empty = await mount([], fakeApi({}), { files: fakeFiles([]) });
+  expect(empty.textContent).toContain('No files yet.');
+  act(() => mounted!.root.unmount());
+  mounted = null;
+  const files = fakeFiles(null, { errorKey: 'hyperBots.files.listError' });
+  const failed = await mount([], fakeApi({}), { files });
+  const retry = [...failed.querySelectorAll('button')].find(button => button.textContent?.endsWith('Click to retry.'))!;
+  await act(async () => retry.click());
+  expect(files.refresh).toHaveBeenCalled();
+});
+
+it('moves through the list with the arrow keys, mirrored in Hebrew, and opens a file with Enter', async () => {
+  for (const direction of ['ltr', 'rtl'] as const) {
+    const api = fakeApi({ 'plan.md': '# Plan' });
+    const root = await mount([], api, { files: fakeFiles(listed), direction });
+    const [folder] = treeRows(root);
+    expect(folder!.tabIndex).toBe(0);
+    folder!.focus();
+    const inward = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+    await press(folder!, inward);
+    expect(folder!.getAttribute('aria-expanded')).toBe('true');
+    await press(folder!, inward);
+    expect(document.activeElement?.textContent).toBe('plan.md');
+    await press(document.activeElement!, direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft');
+    expect(document.activeElement).toBe(folder);
+    await press(folder!, 'End');
+    expect(document.activeElement?.textContent).toBe('b.txt');
+    await press(document.activeElement!, 'Home');
+    await press(document.activeElement!, 'ArrowDown');
+    await press(document.activeElement!, 'Enter');
+    await settle();
+    expect(tabNames(root)).toEqual(['plan.md']);
+    expect(document.activeElement?.textContent).toBe('plan.md');
+    act(() => mounted!.root.unmount());
+    mounted?.container.remove();
+    mounted = null;
+  }
+});
+
+it('the folder breadcrumb lists the files beside the shown one and opens them; a folder outside the list has no menu', async () => {
+  const api = fakeApi({ 'a.txt': 'a', 'b.txt': 'b' });
+  const root = await mount(['a.txt'], api, { files: fakeFiles(listed) });
+  await act(async () => byLabel(root, 'Browse Bot files')!.click());
+  await settle();
+  const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(items.map(item => item.textContent)).toEqual(['a.txt', 'b.txt']);
+  expect(items[0]!.getAttribute('aria-checked')).toBe('true');
+  await act(async () => items[1]!.click());
+  await settle();
+  expect(tabNames(root)).toEqual(['a.txt', 'b.txt']);
+  expect(state.activeId).toBe(state.tabs[1]!.id);
+  act(() => mounted!.root.unmount());
+  mounted?.container.remove();
+  mounted = null;
+  const other = await mount([{ botId: 'other', name: 'a.txt' }], api, { files: fakeFiles(listed) });
+  expect(other.querySelector('.hfp-crumbs__menu')).toBeNull();
+  expect(other.querySelector('.hfp-crumbs__sep')).not.toBeNull();
 });
 
 it('shows why a file could not be read, and Try again reads it again', async () => {
