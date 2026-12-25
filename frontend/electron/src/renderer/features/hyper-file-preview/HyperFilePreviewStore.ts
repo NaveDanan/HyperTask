@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
+import { hyperFilePreviewFileKey } from './HyperFilePreviewFiles';
 
 /** One file open in the preview panel; `revision` changes when the same file is opened again, so it reloads. */
 export interface HyperFilePreviewTab {
@@ -13,18 +14,21 @@ export interface HyperFilePreviewTab {
   readonly wrap?: boolean;
 }
 
-/** The panel of one conversation: hiding it keeps its tabs. */
+/** The panel of one conversation: hiding it keeps its tabs. Open with no tab, it shows the conversation's files. */
 export interface HyperFilePreviewPanelState {
   readonly open: boolean;
   readonly activeId: string | null;
   readonly tabs: readonly HyperFilePreviewTab[];
   readonly maximized: boolean;
+  /** Tabs closed in this session, most recent last, for Ctrl+Shift+T; not saved. */
+  readonly closed?: readonly HyperFilePreviewTab[];
 }
 
 export const HYPER_FILE_PREVIEW_EMPTY: HyperFilePreviewPanelState = { open: false, activeId: null, tabs: [], maximized: false };
 const STORAGE_KEY = 'hypertask.hyperFilePreview.v1';
 const MAX_TABS = 30;
 const MAX_SCOPES = 50;
+const MAX_CLOSED = 20;
 
 /** Tabs of the same file reuse one id; a project file and a bot file of the same name stay apart. */
 export function hyperFilePreviewTabId(target: HyperBotFileTarget) {
@@ -45,7 +49,7 @@ function load(): Panels {
       const tabs = panel.tabs.filter((tab): tab is HyperFilePreviewTab => !!tab && typeof tab.id === 'string' && !!tab.target && typeof tab.target.name === 'string' && typeof tab.target.botId === 'string')
         .map(tab => ({ ...tab, revision: 0 }));
       panels[scope] = {
-        open: panel.open === true && tabs.length > 0,
+        open: panel.open === true,
         activeId: tabs.some(tab => tab.id === panel.activeId) ? panel.activeId! : tabs[0]?.id ?? null,
         tabs,
         maximized: panel.maximized === true,
@@ -57,7 +61,8 @@ function load(): Panels {
 
 function save(panels: Panels) {
   try {
-    const kept = Object.entries(panels).filter(([, panel]) => panel.tabs.length > 0).slice(-MAX_SCOPES);
+    const kept = Object.entries(panels).filter(([, panel]) => panel.tabs.length > 0 || panel.open).slice(-MAX_SCOPES)
+      .map(([scope, { closed: _closed, ...panel }]) => [scope, panel] as const);
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch { /* the panel still works for this session when storage is unavailable */ }
 }
@@ -81,35 +86,59 @@ export const useHyperFilePreviewStore = create<HyperFilePreviewStore>((set, get)
   },
 }));
 
-/** The next tab at the same index activates, else the last. Closing the last tab closes the panel. */
+/**
+ * The next tab at the same index activates, else the last. Closing the last tab closes the panel and restores it from
+ * maximised. Closed tabs are remembered for reopening.
+ */
 function withoutTabs(panel: HyperFilePreviewPanelState, remove: (tab: HyperFilePreviewTab, index: number) => boolean): HyperFilePreviewPanelState {
   const tabs = panel.tabs.filter((tab, index) => !remove(tab, index));
   if (tabs.length === panel.tabs.length) return panel;
-  if (!tabs.length) return { ...HYPER_FILE_PREVIEW_EMPTY, maximized: panel.maximized };
+  const removed = panel.tabs.filter(tab => !tabs.includes(tab));
+  const closed = [...(panel.closed ?? []).filter(tab => !removed.some(row => row.id === tab.id)), ...removed].slice(-MAX_CLOSED);
+  if (!tabs.length) return { ...HYPER_FILE_PREVIEW_EMPTY, closed };
   let activeId = panel.activeId;
   if (!tabs.some(tab => tab.id === activeId)) {
     const index = panel.tabs.findIndex(tab => tab.id === activeId);
     const after = panel.tabs.slice(index + 1).find(tab => tabs.includes(tab));
     activeId = (after ?? tabs.at(-1)!).id;
   }
-  return { ...panel, tabs, activeId };
+  return { ...panel, tabs, activeId, closed };
 }
 
 export const hyperFilePreviewActions = {
-  /** Opens a file: reuses its tab (reloading it) or adds one after the others, activates it and shows the panel. */
+  /**
+   * Opens a file: reuses its tab (reloading it, with this target) or adds one after the others, activates it and shows
+   * the panel. A project file has one tab whichever bot opened it, as every bot of the account shares project files.
+   */
   open(panel: HyperFilePreviewPanelState, target: HyperBotFileTarget, meta: { size?: number; label?: string } = {}): HyperFilePreviewPanelState {
-    const id = hyperFilePreviewTabId(target);
-    const existing = panel.tabs.find(tab => tab.id === id);
+    const key = hyperFilePreviewFileKey(target);
+    const existing = panel.tabs.find(tab => hyperFilePreviewFileKey(tab.target) === key);
+    const id = existing?.id ?? hyperFilePreviewTabId(target);
     const tab: HyperFilePreviewTab = existing
       ? { ...existing, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: existing.revision + 1 }
       : { id, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: 0 };
     let tabs = existing ? panel.tabs.map(row => row.id === id ? tab : row) : [...panel.tabs, tab];
-    // Past the limit the first tab that is not this one closes.
+    // Past the limit the first tab that is not this one closes; Ctrl+Shift+T can bring it back.
+    let closed = panel.closed;
     if (tabs.length > MAX_TABS) {
       const drop = tabs.findIndex(row => row.id !== id);
+      closed = [...(closed ?? []).filter(row => row.id !== tabs[drop]!.id), tabs[drop]!].slice(-MAX_CLOSED);
       tabs = tabs.filter((_row, index) => index !== drop);
     }
-    return { ...panel, open: true, activeId: id, tabs };
+    return { ...panel, open: true, activeId: id, tabs, ...(closed && { closed }) };
+  },
+  /**
+   * Opens a file from the file list: the current file, in the tab that already shows it if there is one. A tab that
+   * already reads the current file the same way only activates; one opened from a reply (a version of the file) or
+   * through another bot reads the file as the list addresses it.
+   */
+  browse(panel: HyperFilePreviewPanelState, target: HyperBotFileTarget, meta: { size?: number } = {}): HyperFilePreviewPanelState {
+    const key = hyperFilePreviewFileKey(target);
+    const existing = panel.tabs.find(tab => hyperFilePreviewFileKey(tab.target) === key);
+    if (existing && !existing.target.digest && existing.target.botId === target.botId) {
+      return panel.open && panel.activeId === existing.id ? panel : { ...panel, open: true, activeId: existing.id };
+    }
+    return hyperFilePreviewActions.open(panel, target, meta);
   },
   activate: (panel: HyperFilePreviewPanelState, id: string): HyperFilePreviewPanelState =>
     panel.activeId === id || !panel.tabs.some(tab => tab.id === id) ? panel : { ...panel, activeId: id },
@@ -131,8 +160,18 @@ export const hyperFilePreviewActions = {
     tabs.splice(toIndex, 0, moved!);
     return { ...panel, tabs };
   },
+  /** Hiding the panel also restores it from maximised, so the next file opens beside the chat. */
   setOpen: (panel: HyperFilePreviewPanelState, open: boolean): HyperFilePreviewPanelState =>
-    panel.open === open || (open && !panel.tabs.length) ? panel : { ...panel, open },
+    panel.open === open ? panel : { ...panel, open, ...(!open && { maximized: false }) },
+  /** Reopens the most recently closed tab that is not open now, with its view choices. Null when there is none. */
+  reopen(panel: HyperFilePreviewPanelState): HyperFilePreviewPanelState | null {
+    const closed = (panel.closed ?? []).filter(tab => !panel.tabs.some(row => row.id === tab.id));
+    const tab = closed.at(-1);
+    if (!tab) return null;
+    const next = hyperFilePreviewActions.open({ ...panel, closed: closed.slice(0, -1) }, tab.target, { ...(tab.size !== undefined && { size: tab.size }), ...(tab.label !== undefined && { label: tab.label }) });
+    const { rendered, wrap } = tab;
+    return { ...next, tabs: next.tabs.map(row => row.id === tab.id ? { ...row, ...(rendered !== undefined && { rendered }), ...(wrap !== undefined && { wrap }) } : row) };
+  },
   setMaximized: (panel: HyperFilePreviewPanelState, maximized: boolean): HyperFilePreviewPanelState =>
     panel.maximized === maximized ? panel : { ...panel, maximized },
   patchTab: (panel: HyperFilePreviewPanelState, id: string, patch: Pick<HyperFilePreviewTab, 'rendered' | 'wrap'>): HyperFilePreviewPanelState =>

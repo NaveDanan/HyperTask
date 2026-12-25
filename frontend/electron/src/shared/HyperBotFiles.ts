@@ -15,6 +15,11 @@ export const HYPER_BOT_FILE_ACCEPT = [...imageExtensions, ...documentExtensions,
 export const hyperBotFileExtension = (name: string) => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
 export const hyperBotIsTextFile = (name: string) => textExtensions.includes(hyperBotFileExtension(name));
 export const hyperBotSupportsUpload = (name: string) => hyperBotIsTextFile(name) || [...imageExtensions, ...documentExtensions].includes(hyperBotFileExtension(name));
+/** Plain text that opens in its default app; other text (scripts and code, which may run) is shown in its folder. */
+export const HYPER_BOT_LAUNCHABLE_TEXT: ReadonlySet<string> = new Set(['txt', 'md', 'csv', 'log']);
+/** Whether "open in default app" opens a temporary copy of this file; otherwise the file is shown in its folder. */
+export const hyperBotLaunchesCopy = (name: string) =>
+  hyperBotSupportsUpload(name) && (!hyperBotIsTextFile(name) || HYPER_BOT_LAUNCHABLE_TEXT.has(hyperBotFileExtension(name)));
 
 export const HyperBotFileName = z.string().min(1).max(160).refine(name =>
   name === name.trim() && !name.startsWith('.') && !name.endsWith('.') &&
@@ -59,6 +64,8 @@ export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
 export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
 /** The largest file the preview panel reads (the bot file limit). */
 export const HYPER_BOT_PREVIEW_BYTES = HYPER_BOT_FILE_BYTES;
+/** Main's error for a file that is gone, or that changed since the digest it was addressed with. */
+export const HYPER_BOT_FILE_GONE = 'This file was removed or changed.';
 /** A stored file's bytes, as the preview panel reads them. */
 export type HyperBotFileBytes = { name: string; size: number; data: Uint8Array };
 export const HyperBotFileTarget = z.strictObject({

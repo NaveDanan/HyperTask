@@ -4,18 +4,24 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Maximize2, Minimize2, PanelRightClose } from 'lucide-react';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import { useTr } from '@/i18n';
+import { hyperRegisterTabShortcuts } from '@/features/home/HyperTabShortcuts';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { HYPER_FILE_PREVIEW_EXPLORER_ROW_MIN, HyperFilePreviewExplorer, hyperFilePreviewExplorerOpen, hyperFilePreviewSetExplorerOpen } from './HyperFilePreviewExplorer';
+import type { HyperFilePreviewEntry, HyperFilePreviewFiles } from './HyperFilePreviewFiles';
 import { HyperFilePreviewTabs } from './HyperFilePreviewTabs';
 import { HyperFilePreviewView, type HyperFilePreviewApi } from './HyperFilePreviewView';
-import { HYPER_RESIZABLE_WIDTH_PROPERTY, useHyperFilePreviewInlineSize } from './HyperFilePreviewResize';
+import { HYPER_FILE_PREVIEW_INLINE_ROW_MIN, HYPER_RESIZABLE_WIDTH_PROPERTY, useHyperFilePreviewInlineSize } from './HyperFilePreviewResize';
 import { hyperFilePreviewActions as A, type HyperFilePreviewPanelState } from './HyperFilePreviewStore';
 import './HyperFilePreview.css';
 import './HyperFilePreviewPdf.css';
 
 export const HYPER_FILE_PREVIEW_WIDTH_KEY = 'hypertask.hyperFilePreview.width';
-/** At or below this container width the panel is a sheet over the chat, unless maximised. */
-export const HYPER_FILE_PREVIEW_SHEET_WIDTH = 980;
+/**
+ * Below this width shared by the chat and the panel, the panel is a sheet over the chat (unless maximised): beside it,
+ * the chat would be narrower than its composer. T3 Code switches at a 980px window, which leaves about this much.
+ */
+export const HYPER_FILE_PREVIEW_SHEET_WIDTH = HYPER_FILE_PREVIEW_INLINE_ROW_MIN;
 
 export interface HyperFilePreviewPanelProps {
   panel: HyperFilePreviewPanelState;
@@ -26,18 +32,33 @@ export interface HyperFilePreviewPanelProps {
   /** The width the chat and the panel share, for the maximum width. */
   measureRow: (host: HTMLElement) => number | undefined;
   update: (change: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState) => void;
+  /** Changes when the bot may have changed files, so the shown file is read again. */
+  refreshKey?: string;
+  /** The conversation's files, listed beside the file (and filling the panel when no file is open). */
+  files?: HyperFilePreviewFiles;
 }
 
-/** Focus goes back where it came from when the panel hides, else to the panel toggle. */
+const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]';
+/** The panel's keyboard stops, in order: enabled, not taken out of the tab order, and laid out. */
+const focusables = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>(FOCUSABLE)]
+  .filter(node => node.tabIndex >= 0 && !(node as HTMLButtonElement).disabled && !node.closest('[inert]') && node.getClientRects().length > 0);
+/** Shown on screen: a Hyper-Bot app tab in the background is kept mounted but hidden. */
+const shown = (node: HTMLElement | null) => !!node?.isConnected && (typeof node.checkVisibility !== 'function' || node.checkVisibility());
+
+/** Focus goes back where it came from when the panel hides, else to the panel toggle, else to the chat's message box. */
 function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
-  if (origin?.isConnected && !host.contains(origin)) {
-    origin.focus({ preventScroll: true });
-    if (document.activeElement === origin) return;
+  const candidates = [
+    origin?.isConnected && !host.contains(origin) ? origin : null,
+    document.querySelector<HTMLElement>('[data-hfp-toggle]'),
+    (host.parentElement ?? document).querySelector<HTMLElement>('[data-testid="composer-editor"]'),
+  ];
+  for (const candidate of candidates) {
+    candidate?.focus({ preventScroll: true });
+    if (candidate && document.activeElement === candidate) return;
   }
-  document.querySelector<HTMLElement>('[data-hfp-toggle]')?.focus();
 }
 
-export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, measureRow, update }: HyperFilePreviewPanelProps) {
+export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, measureRow, update, refreshKey, files }: HyperFilePreviewPanelProps) {
   const { tr } = useTr();
   const { open, maximized } = panel;
   const inline = mode === 'inline';
@@ -52,10 +73,15 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
   if (transition.open !== open || transition.width !== size.width || transition.maximized !== maximized) {
     setTransition({ open, width: size.width, maximized, enabled: transition.open !== open });
   }
+  const wasOpen = useRef(open);
   useLayoutEffect(() => {
     const node = host.current;
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
     if (!node) return;
-    if (!open && node.contains(document.activeElement)) returnFocus(node, focusOrigin.current);
+    // Closing the last tab removes the focused tab first, so focus that fell to the page body comes back too.
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (closing && (node.contains(document.activeElement) || lost)) returnFocus(node, focusOrigin.current);
     if (!open) focusOrigin.current = null;
   }, [open]);
   const active = panel.tabs.find(tab => tab.id === panel.activeId) ?? null;
@@ -66,13 +92,101 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
     return observeRow(node);
   }, [inline, observeRow]);
   const close = () => update(current => A.setOpen(current, false));
+  // The file list shows beside a file unless the owner hid it, and fills the panel while no file is open, as in T3 Code.
+  const [explorerOpen, setExplorerOpen] = useState(hyperFilePreviewExplorerOpen);
+  // Too narrow for the file and the list side by side (the narrow-window sheet, a narrow panel), the list covers the
+  // file's body while it is asked for, and goes once a file is picked; the saved choice stays for wider panels.
+  const [stageWidth, setStageWidth] = useState(0);
+  const [listOver, setListOver] = useState(false);
+  const measureStage = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    setStageWidth(node.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setStageWidth(node.clientWidth));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const narrow = stageWidth > 0 && stageWidth < HYPER_FILE_PREVIEW_EXPLORER_ROW_MIN;
+  const listShown = narrow ? listOver : explorerOpen;
+  const toggleExplorer = () => {
+    if (narrow) { setListOver(current => !current); return; }
+    hyperFilePreviewSetExplorerOpen(!explorerOpen);
+    setExplorerOpen(!explorerOpen);
+  };
+  const showExplorer = !!files && (listShown || !active);
+  const explorerLayout = !active ? 'fill' : narrow ? 'over' : 'column';
+  // A file picked from the list over the file takes focus to its tab, as the list it was picked in goes away.
+  const focusPicked = useRef(false);
+  useEffect(() => {
+    if (!focusPicked.current || listOver) return;
+    focusPicked.current = false;
+    host.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [listOver, panel.activeId]);
+  const openEntry = (entry: HyperFilePreviewEntry) => {
+    if (narrow && listOver) focusPicked.current = !!host.current?.querySelector('.hfp-explorer')?.contains(document.activeElement);
+    setListOver(false);
+    update(current => A.browse(current, entry.target, entry.size === undefined ? {} : { size: entry.size }));
+  };
+  // Ctrl+W closes the active file tab while the panel is open, and Ctrl+Shift+T reopens the last closed one, as in T3 Code.
+  const latest = useRef(panel);
+  latest.current = panel;
+  useEffect(() => hyperRegisterTabShortcuts({
+    close() {
+      const { open: isOpen, activeId } = latest.current;
+      if (!isOpen || !activeId || !shown(host.current)) return false;
+      update(current => A.close(current, activeId));
+      return true;
+    },
+    reopen() {
+      if (!shown(host.current) || !A.reopen(latest.current)) return false;
+      update(current => A.reopen(current) ?? current);
+      return true;
+    },
+  }), [update]);
+  // The narrow-window sheet is modal, as in T3 Code: the chat behind it is inert, so focus moves into the sheet when it
+  // opens, comes back to the selected tab when the focused tab closes, and Tab and Shift+Tab cycle inside it.
+  const modal = open && !inline;
+  const wasModal = useRef(false);
+  useEffect(() => {
+    const node = host.current;
+    const opening = modal && !wasModal.current;
+    wasModal.current = modal;
+    if (!modal || !node || node.contains(document.activeElement) || !shown(node)) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!opening && !lost) return;
+    // The selected file tab, else (no file open) the file list's current row, else the first stop.
+    const first = node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [role="treeitem"][tabindex="0"]') ?? focusables(node)[0];
+    first?.focus({ preventScroll: true });
+  }, [modal, panel.activeId, panel.tabs.length]);
+  useEffect(() => {
+    if (!modal) return;
+    const onKey = (event: KeyboardEvent) => {
+      const node = host.current;
+      if (event.key !== 'Tab' || event.defaultPrevented || !node || !shown(node)) return;
+      const at = document.activeElement;
+      const inside = !!at && node.contains(at);
+      // A menu or dialog over the sheet keeps its own Tab.
+      if (!inside && at?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      const stops = focusables(node);
+      if (!stops.length) return;
+      const first = stops[0]!, last = stops.at(-1)!;
+      // Focus outside the sheet (the page body after switching app tabs) comes back into it.
+      if (!inside || (event.shiftKey ? at === first : at === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modal]);
   // Escape closes the sheet or restores a maximised panel wherever focus is: opening from a chat card leaves it there.
   const escapes = open && (!inline || maximized);
   useEffect(() => {
     if (!escapes) return;
     const onKey = (event: KeyboardEvent) => {
       // A held Escape repeats; only the first press acts. An open menu or dialog takes its own Escape.
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      // A Hyper-Bot app tab in the background leaves Escape to the page on show.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || !shown(host.current)) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return;
       event.preventDefault();
       update(current => inline ? A.setMaximized(current, false) : A.setOpen(current, false));
@@ -116,8 +230,13 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
             <PanelRightClose className="hyper-mirror-icon" />
           </Button>
         </div>
-        {active && <HyperFilePreviewView key={active.id} tab={active} api={api} origin={originOf(active.target)}
-          onPatch={patch => update(current => A.patchTab(current, active.id, patch))} />}
+        {/* The file's header spans the panel; its body and the file list share the row below it. */}
+        <div ref={measureStage} className={cn('hfp-stage', showExplorer && explorerLayout === 'over' && 'is-listing')}>
+          {active && <HyperFilePreviewView key={active.id} tab={active} api={api} origin={originOf(active.target)}
+            onPatch={patch => update(current => A.patchTab(current, active.id, patch))} {...(refreshKey !== undefined && { refreshKey })}
+            {...(files && { files, onOpenEntry: openEntry, explorer: { open: listShown, onToggle: toggleExplorer } })} />}
+          {showExplorer && files && <HyperFilePreviewExplorer files={files} selected={active?.target ?? null} layout={explorerLayout} direction={direction} onOpen={openEntry} />}
+        </div>
       </div>
     </div>
   </aside>;

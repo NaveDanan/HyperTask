@@ -60,15 +60,28 @@
 .hfp-tab:hover .hfp-tab__x, .hfp-tab__close:focus-visible .hfp-tab__x { display: block; }
 .hfp-tab__name { display: flex; min-width: 0; align-items: center; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 
+/* The stage: the file's header across the panel, then its body and the file list side by side, as in T3 Code. */
+.hfp-stage { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); flex: 1 1 0; min-height: 0; min-width: 0;
+  overflow: hidden; background: var(--background); }
+.hfp-file { display: contents; }
+.hfp-file__top { grid-column: 1 / -1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; }
 /* One file: a 40px subheader (28px inline, with a gap below and no rule), then its body. */
-.hfp-file { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow: hidden; background: var(--background); }
+.hfp-file__body { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .hfp-subheader { display: flex; align-items: center; gap: 8px; height: 40px; min-height: 40px; flex-shrink: 0; padding-inline: 12px;
   border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .hfp-panel.is-inline .hfp-subheader { height: 28px; min-height: 28px; margin-block: 6px 12px; border-block-end-color: transparent; }
 .hfp-crumbs { display: flex; flex: 1 1 0; min-width: 0; align-items: center; font-size: 0.75rem; }
-.hfp-crumbs__origin { flex-shrink: 0; padding-inline: 2px; color: var(--muted-foreground); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A narrow header shortens the folder before the file name. */
+.hfp-crumbs__origin { flex-shrink: 8; min-width: 2.5em; padding-inline: 2px; color: var(--muted-foreground); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hfp-crumbs__sep { flex-shrink: 0; width: 14px; height: 14px; margin-inline: 4px; color: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
-.hfp-crumbs__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 2px; font-weight: 500; }
+.hfp-crumbs__name { min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 2px; font-weight: 500; }
+/* The folder menu between a folder and the file, as in T3 Code's breadcrumbs. */
+.hfp-crumbs__menu { position: relative; display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 16px; height: 20px; margin-inline: 2px;
+  padding: 0; border: 0; border-radius: 4px; background: none; color: color-mix(in srgb, var(--muted-foreground) 60%, transparent); cursor: pointer; }
+.hfp-crumbs__menu svg { width: 14px; height: 14px; }
+.hfp-crumbs__menu:hover, .hfp-crumbs__menu[data-popup-open] { background: var(--accent); color: var(--foreground); }
+.hfp-crumbs__menu:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (any-pointer: coarse) { .hfp-crumbs__menu::after { content: ''; position: absolute; inset: -12px; } }
 .hfp-crumbs__size { flex-shrink: 0; margin-inline-start: 8px; color: var(--muted-foreground); }
 
 .hfp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; flex-shrink: 0; padding: 4px 12px; font-size: 0.75rem;
@@ -117,3 +130,38 @@
 @media (prefers-reduced-motion: reduce) {
   .hfp-panel, .hfp-panel.is-sheet, .hfp-panel.is-sheet.is-closed { transition: none !important; }
 }
+
+/* The file list: a resizable column beside the file (256px at first), or the whole panel while no file is open. */
+.hfp-explorer { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--background); }
+.hfp-explorer.is-column { grid-column: 2; grid-row: 2; width: var(--hyper-resizable-width);
+  border-inline-start: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-explorer.is-fill { grid-column: 1 / -1; grid-row: 1 / -1; }
+.hfp-explorer__header { display: flex; align-items: center; gap: 4px; height: 40px; min-height: 40px; flex-shrink: 0; padding-inline: 8px;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-panel.is-inline .hfp-explorer__header { height: 36px; min-height: 36px; margin-block-end: 4px; border-block-end-color: transparent; }
+.hfp-explorer__search { position: relative; display: flex; flex: 1 1 0; min-width: 0; align-items: center; }
+.hfp-explorer__search input { width: 100%; height: 28px; padding-inline: 26px 24px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--foreground); font-size: 0.75rem; outline: none; }
+.hfp-explorer__search input:hover { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+.hfp-explorer__search input:focus-visible { border-color: var(--ring); background: transparent; }
+.hfp-explorer__search input::placeholder { color: var(--muted-foreground); }
+.hfp-explorer__search-icon { position: absolute; inset-inline-start: 8px; width: 14px; height: 14px; color: var(--muted-foreground); pointer-events: none; }
+.hfp-explorer__clear { position: absolute; inset-inline-end: 6px; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+  padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.hfp-explorer__clear:hover { background: var(--muted); color: var(--foreground); }
+.hfp-explorer__status { padding: 4px 12px; font-size: 0.75rem; color: var(--muted-foreground); }
+.hfp-explorer__error { padding: 16px; border: 0; background: none; text-align: start; font-size: 0.75rem; line-height: 1.6; color: var(--destructive); cursor: pointer; }
+.hfp-tree { flex: 1 1 0; min-height: 0; margin: 0; padding: 0 4px 8px; overflow: auto; list-style: none; }
+.hfp-tree__row { display: flex; align-items: center; gap: 4px; height: 24px; padding-inline: calc(4px + var(--hfp-tree-level, 0) * 12px) 8px; border-radius: 4px;
+  font-size: 0.75rem; color: var(--foreground); white-space: nowrap; cursor: pointer; user-select: none; }
+.hfp-tree__row:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.hfp-tree__row.is-selected { background: var(--accent); color: var(--accent-foreground, var(--foreground)); }
+.hfp-tree__row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hfp-tree__chevron { flex-shrink: 0; width: 14px; height: 14px; color: var(--muted-foreground); transition: rotate 150ms ease-out; }
+.hfp-tree__chevron.is-open { rotate: calc(90deg * var(--hyper-inline-sign, 1)); }
+.hfp-tree__icon { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--muted-foreground); }
+.hfp-tree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .hfp-tree__chevron { transition: none; } }
+/* Too narrow for both: the list covers the file's body, which takes no focus meanwhile. */
+.hfp-explorer.is-over { grid-column: 1 / -1; grid-row: 2; z-index: 1; }
+.hfp-stage.is-listing > .hfp-file > .hfp-file__body { visibility: hidden; }
