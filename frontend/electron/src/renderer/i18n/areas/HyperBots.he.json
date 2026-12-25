@@ -1553,6 +1553,7 @@
       "findClose": "סגירת החיפוש (Escape)",
       "findNone": "אין תוצאות",
       "findMany": "{count}+",
+      "lineCut": "השורה נחתכה אחרי {count} תווים. העתק או שמור את הקובץ כדי לקבל את ההמשך.",
       "linesPart": "שורות {range} מתוך {total}",
       "previousPart": "השורות הקודמות",
       "nextPart": "השורות הבאות",

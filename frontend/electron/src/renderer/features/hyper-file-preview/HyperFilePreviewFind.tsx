@@ -62,24 +62,30 @@ export function hyperPaintFind(all: readonly Range[], current: Range | null) {
 }
 
 /** A DOM range over [start, end) of the text inside `element`, walking its text nodes. */
-export function hyperTextRange(element: Node, start: number, end: number) {
+export function hyperTextRanges(element: Node, spans: readonly (readonly [number, number])[]) {
+  const ranges: (Range | null)[] = spans.map(() => null);
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
   let seen = 0;
-  let started = false;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  let index = 0;
+  let range: Range | null = null;
+  for (let node = walker.nextNode(); node && index < spans.length; node = walker.nextNode()) {
     const length = node.nodeValue?.length ?? 0;
-    if (!started && start <= seen + length) {
-      range.setStart(node, start - seen);
-      started = true;
-    }
-    if (started && end <= seen + length) {
+    // A node can start and end several spans; each span starts no earlier than the one before.
+    while (index < spans.length) {
+      const [start, end] = spans[index]!;
+      if (!range) {
+        if (start > seen + length) break;
+        range = document.createRange();
+        range.setStart(node, start - seen);
+      }
+      if (end > seen + length) break;
       range.setEnd(node, end - seen);
-      return range;
+      ranges[index++] = range;
+      range = null;
     }
     seen += length;
   }
-  return null;
+  return ranges;
 }
 
 /** The find field above a preview: the query, "3/12", previous, next and close. */

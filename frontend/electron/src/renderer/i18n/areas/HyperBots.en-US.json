@@ -1535,6 +1535,7 @@
       "findClose": "Close find (Escape)",
       "findNone": "No results",
       "findMany": "{count}+",
+      "lineCut": "Line cut at {count} characters. Copy or save the file for the rest.",
       "linesPart": "Lines {range} of {total}",
       "previousPart": "Previous lines",
       "nextPart": "Next lines",

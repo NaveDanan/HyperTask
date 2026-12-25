@@ -24,6 +24,12 @@ export default function HyperFilePreviewImage({ data, name }: { data: Uint8Array
   const image = useMemo(() => new Blob([data as BlobPart], { type: mimeType }), [data, mimeType]);
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // A rewritten file (a bot's edit, Refresh) is loaded afresh, so an earlier failure does not stick.
+  const [loaded, setLoaded] = useState(image);
+  if (loaded !== image) {
+    setLoaded(image);
+    setFailed(false);
+  }
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });

@@ -150,3 +150,16 @@ it('draws an image that is not a PNG, such as an SVG, to a canvas to copy it', a
   expect(png.type).toBe('image/png');
   expect(drawImage).toHaveBeenCalledTimes(1);
 });
+
+it('loads a rewritten image afresh after the earlier one failed to load', () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() => root.render(<HyperFilePreviewImage data={new Uint8Array([60, 115])} name="cut.svg" />));
+  act(() => { container.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.textContent).toContain('Unable to load image.');
+  act(() => root.render(<HyperFilePreviewImage data={new Uint8Array([60, 115, 118, 103, 62])} name="cut.svg" />));
+  expect(container.querySelector('img')).not.toBeNull();
+  act(() => root.unmount());
+});

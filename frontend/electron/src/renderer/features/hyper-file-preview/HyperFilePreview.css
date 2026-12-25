@@ -117,6 +117,10 @@
   text-align: end; color: color-mix(in srgb, var(--muted-foreground) 70%, transparent); background: var(--code-background, var(--background)); user-select: none; }
 .hfp-line__text { flex: 1 1 auto; min-width: 0; padding-inline-end: 16px; white-space: pre; unicode-bidi: plaintext; text-align: start; }
 .hfp-source.is-wrapped .hfp-line__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Unwrapped, a row's text is as wide as its own line: stretched to the longest line, right-to-left text would sit at its far end, off screen. */
+.hfp-source:not(.is-wrapped) .hfp-line__text { flex: 0 0 auto; }
+.hfp-line__cut { flex: none; align-self: flex-end; margin-inline-end: 16px; padding-inline: 6px; border-radius: 4px; font-family: var(--font-sans, inherit);
+  color: var(--muted-foreground); background: var(--muted); white-space: nowrap; user-select: none; }
 [data-theme='dark'] .hfp-line__text span { color: var(--shiki-dark) !important; }
 
 /* Find (Ctrl+F): a field above the text; matches are painted with the CSS Custom Highlight API. */
