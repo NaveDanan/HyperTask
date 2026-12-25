@@ -50,6 +50,9 @@ it('Ctrl+W closes the preview tab of a page that takes it, and the app tab other
   // On AZERTY the W key types Z: Ctrl+Z stays undo, the preview does not take it.
   open = true;
   expect(press({ key: 'z', code: 'KeyW' }).defaultPrevented).toBe(false);
+  // An accented Latin letter, or AltGr typing a character, is not the shortcut either.
+  expect(press({ key: 'å', code: 'KeyW' }).defaultPrevented).toBe(false);
+  expect(press({ key: 'ש', code: 'KeyW', altKey: true }).defaultPrevented).toBe(false);
   expect(close).toHaveBeenCalledTimes(4);
   unregister();
   // Nothing to reopen: the key passes on.
