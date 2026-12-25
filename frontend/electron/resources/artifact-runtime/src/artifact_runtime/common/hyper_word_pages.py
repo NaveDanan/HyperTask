@@ -280,8 +280,12 @@ def hyper_word_compare_pages(
             return
         if kept < had * GONE or kept < ABSENT[name]:
             sure = kept < ABSENT[name] and total(early, name) >= minimum and not truncated
+            # A doubt is worded as one: some may be left, or be on pages not compared.
+            message = (
+                lost if sure else f"Possibly lost: {lost[0].lower()}{lost[1:]} Check the pages."
+            )
             found.append(
-                _finding("fault" if sure else "unsure", f"page_{name}_lost", lost, value=name)
+                _finding("fault" if sure else "unsure", f"page_{name}_lost", message, value=name)
             )
         elif fewer and kept < had * 0.5:
             found.append(_finding("unsure", f"page_{name}_fewer", fewer, value=name))
