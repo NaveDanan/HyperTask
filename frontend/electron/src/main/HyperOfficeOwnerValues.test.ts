@@ -53,6 +53,20 @@ describe('the concrete values an owner gives for a template fill', () => {
     expect(hyperOfficeOwnerValues('Use "Invite 20261224 final.docx" and 2026.12.24 for the date.')).toEqual([]);
   });
 
+  it('skips the old value of "change X to Y" and "replace X with Y", and reads a labelled ZIP', () => {
+    expect(hyperOfficeOwnerValues('Just fill the blanks. Change 775-555-0100 to 775-555-0177.')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('Replace the address 41 Birch Road, Salem, OR 97301 with 8 Cedar Lane, Reno, NV 89501.')).toEqual([
+      { kind: 'street', text: '8 Cedar Lane' }, { kind: 'postal', text: '89501' }]);
+    expect(hyperOfficeOwnerValues('Use ada@abc.test. Phone 775-555-0100 -> 775-555-0177.')).toEqual([
+      { kind: 'email', text: 'ada@abc.test' }, { kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('Just fill the blanks. Sign as Ben Hale, Reno, NV. ZIP code 89501.')).toEqual([{ kind: 'postal', text: '89501' }]);
+  });
+
+  it('matches an email whole', () => {
+    expect(hyperOfficeMissingValues([{ kind: 'email', text: 'mia+sales@example.test' }], ['mia.sales@example.test'])).toHaveLength(1);
+    expect(hyperOfficeMissingValues([{ kind: 'email', text: 'mia+sales@example.test' }], ['Email: MIA+SALES@example.test'])).toEqual([]);
+  });
+
   it('reads which kinds of value a blank is for', () => {
     expect(hyperOfficeBlankKinds('STREET ADDRESS')).toEqual(['street', 'postal']);
     expect(hyperOfficeBlankKinds('CITY, STATE AND ZIP CODE')).toEqual(['postal']);

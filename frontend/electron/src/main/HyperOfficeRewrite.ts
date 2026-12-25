@@ -482,9 +482,22 @@ export async function hyperRewriteOffice(input: {
   const fillOnly = blankLines.length>0 && fillOnlyAsked;
   const required = selection.quotes.filter(q => selection.requiredQuotes.includes(q.id)).map(q => q.text);
   // The owner's concrete values (street, postcode, phone, email) for a template fill, checked against the whole file.
-  const ownerValues = blankLines.length ? hyperOfficeOwnerValues(selection.prefix) : [];
-  // Wording the owner quoted (three words or more): a paragraph holding it says what the owner wrote.
-  const ownQuotes = [...required, ...selection.quotes.map(q => q.text).filter(text => text.trim().split(/\s+/).length >= 3)];
+  // A template with blanks, also one whose only blank sits in a body sentence ("Please call [Phone Number] to confirm.").
+  const templateBlanks = !selection.structured && !translating && body.some(b => hyperOfficeBlankSpans(b.text).length>0);
+  const ownerValues = templateBlanks ? hyperOfficeOwnerValues(selection.prefix) : [];
+  /**
+   * Wording the owner quoted for the letter (three words or more): a paragraph holding it says what the owner wrote. A
+   * quote that names the old text ("replace the paragraph starting "This is where"…") is not: it comes after a change
+   * word, or is a part of a template paragraph rather than the whole of one.
+   */
+  const sourceTexts = read.blocks.map(b => normalize(b.text));
+  const ownQuotes = [...required, ...selection.quotes.filter(q => {
+    if (q.text.trim().split(/\s+/).length < 3) return false;
+    const at = selection.prefix.indexOf(q.text);
+    if (at >= 0 && /(?:replac\w*|instead\s+of|start\w*|begin\w*|remov\w*|delet\w*|chang\w*)\W[^.!?\n]{0,40}$/iu.test(selection.prefix.slice(0, at))) return false;
+    const quote = normalize(q.text);
+    return !sourceTexts.some(text => text.includes(quote) && text !== quote);
+  }).map(q => q.text)];
   /**
    * What a file still lacks: the owner's values that are not in it, and letter body paragraphs that still say what the
    * template's sample said. The owner's own wording for a paragraph is never counted as sample text.
@@ -602,8 +615,9 @@ export async function hyperRewriteOffice(input: {
   };
   /**
    * The owner's concrete values (street, postcode, phone, email) that are in neither the template nor the filled lines.
-   * One correction goes to the blank lines of their kind that are empty, hold no owner value, or hold one another line
-   * also holds (the sender's address line filled with the recipient's address). It is kept only if fewer values are missing
+   * One correction goes to the blank lines with a blank of their kind that are empty, hold no owner value of that kind
+   * ("8 Cedar Lane | Reno, NV" without the ZIP) or only one another line also holds (the sender's address line filled
+   * with the recipient's address). It is kept only if fewer values are missing
    * and none that was placed is lost; values still missing are named in the result.
    */
   const filledTexts = (literal: ReadonlyMap<string,string>) => read.blocks.map(b => literal.get(b.id) ?? b.text);
@@ -613,14 +627,16 @@ export async function hyperRewriteOffice(input: {
     const kinds = new Set(missing.map(value => value.kind));
     const lines = blankLines.filter(b => {
       // A line already named in a correction and still empty is listed as unfilled, not asked for again.
-      if (unfilled.includes(b) || !hyperOfficeBlankSpans(b.text).some(blank => hyperOfficeBlankKinds(blank.text).some(kind => kinds.has(kind)))) return false;
+      if (unfilled.includes(b)) return false;
+      const takes = [...kinds].filter(kind => hyperOfficeBlankSpans(b.text).some(blank => hyperOfficeBlankKinds(blank.text).includes(kind)));
+      if (!takes.length) return false;
       const value = selection.literal.get(b.id);
       if (value === undefined) return true;
-      // Kept out: a line holding an owner value no other line holds. A line holding none ("Reno, NV" without the ZIP),
-      // or one another line also holds (the recipient's details copied into the sender's block), may take the value.
+      // A kind the line holds no owner value of ("8 Cedar Lane | Reno, NV" without the ZIP), or only one another line
+      // also holds (the recipient's address copied into the sender's line), may take the missing value.
       const others = read.blocks.filter(other => other.id !== b.id).map(other => selection.literal.get(other.id) ?? other.text);
       const holds = (text: string) => (owner: HyperOfficeOwnerValue) => !hyperOfficeMissingValues([owner], [text]).length;
-      return !ownerValues.some(owner => holds(value)(owner) && !others.some(other => holds(other)(owner)));
+      return takes.some(kind => !ownerValues.some(owner => owner.kind === kind && holds(value)(owner) && !others.some(other => holds(other)(owner))));
     });
     if (!lines.length) return;
     let answer: unknown;
@@ -723,6 +739,9 @@ export async function hyperRewriteOffice(input: {
     }
   }
   if (letterBody.size) {
+    // A body paragraph is written whole with the message: a value the plan gave it ("Acme" for a sentence with a field
+    // in it) is dropped, unless it holds wording the owner quoted for it.
+    for (const id of letterBody) { const value = selection.literal.get(id); if (value !== undefined && !ownQuotes.some(quote => value.includes(quote))) selection.literal.delete(id); }
     const chosen = new Set(selection.targets.map(b => b.id));
     selection.targets = read.blocks.filter(b => chosen.has(b.id) || letterBody.has(b.id));
     for (const id of letterBody) unresolved.delete(id);

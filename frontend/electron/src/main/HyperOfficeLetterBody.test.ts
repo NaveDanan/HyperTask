@@ -31,6 +31,11 @@ describe('the body of a template letter', () => {
     // Keeping the look of the body is not keeping its wording.
     expect(hyperOfficeAsksForMessage('Thank her for visiting. Keep the body font and margins.')).toBe(true);
     expect(hyperOfficeAsksForMessage('Invite her back. Keep the text formatting.')).toBe(true);
+    expect(hyperOfficeAsksForMessage('Thank her. Keep the same text formatting.')).toBe(true);
+    expect(hyperOfficeAsksForMessage('Use the same invitation template to invite Mia to the new store opening.')).toBe(true);
+    // Keeping the wording wins over a message word.
+    expect(hyperOfficeAsksForMessage('Fill in my thank-you letter for Mia. Leave the wording unchanged.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Use my thank-you letter for Mia. Do not change the body.')).toBe(false);
   });
 
   it('knows a draft that says the sample again in other words', () => {

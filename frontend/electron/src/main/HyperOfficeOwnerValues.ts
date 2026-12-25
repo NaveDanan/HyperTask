@@ -10,6 +10,8 @@ export type HyperOfficeOwnerValue = { kind: HyperOfficeValueKind; text: string }
 const STREET = /(?<![\p{L}\p{N}])\d{1,6}[A-Za-z]?(?:[ \t]+\p{Lu}[\p{L}'.-]*){1,4}?[ \t]+(?:Street|St|Road|Rd|Lane|Ln|Avenue|Ave|Boulevard|Blvd|Drive|Dr|Way|Court|Ct|Place|Pl|Row|Terrace|Close|Crescent|Square|Sq|Parkway|Pkwy|Highway|Hwy)\b/gu;
 /** A US ZIP after its state ("TX 78701"), or a UK postcode ("LS1 4AP"). */
 const POSTAL = /(?<=\b[A-Z]{2}[ \t]+)\d{5}(?:-\d{4})?(?![\p{L}\p{N}])|\b[A-Z]{1,2}\d[A-Z\d]?[ \t]+\d[A-Z]{2}\b/gu;
+/** A ZIP or postal code the owner labelled: "ZIP code 89501", "postal code: 89501", "מיקוד 6100001". */
+const LABELLED_POSTAL = /(?<=(?:\b(?:zip|postal|post)(?:\s*code)?|מיקוד)\s*[:#]?\s*)\d{5}(?:\d{2}|-\d{4})?(?![\p{L}\p{N}])/giu;
 /** A phone number: digits with "-", "(", ")" between them, or a space or dot followed by a digit, never ". " ending a sentence. */
 const PHONE = /(?<![\p{L}\p{N}+(])(?:\(|\+)?\d(?:[\d()-]|[ .](?=[\d(]))+\d(?![\p{L}\p{N}])/gu;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu;
@@ -28,11 +30,11 @@ const NOT_PHONE = /^\d{4}-\d{1,2}-\d{1,2}$|^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$|^\d
  */
 const UNWANTED = /(?<![\p{L}\p{N}])(?:instead\s+of|replac\w*|not|old|previous|former|used\s+to\s+be|במקום|הישן|הקודם|ישן)(?![\p{L}\p{N}])(?:(?!\b(?:with|to|by|for)\b|→)[^.;!?\n]){0,30}$/iu;
 /**
- * "Change the address from 41 Birch Road, Salem, OR 97301 to 8 Cedar Lane…", "9 Oak Row → 8 Cedar Lane": everything
- * between "from" and "to" after a change word is the old value. "Address the letter from ben@… to ada@…" is not a change.
+ * "Change the address from 41 Birch Road, Salem, OR 97301 to 8 Cedar Lane…", "Change 775-555-0100 to 775-555-0177",
+ * "Replace the address 41 Birch Road, … with 8 Cedar Lane": everything between the change word (and the thing it names)
+ * and "to" or "with" is the old value. "Address the letter from ben@… to ada@…" is not a change.
  */
-const REPLACED = /\b(?:change[sd]?|changing|update[sd]?|updating|move[sd]?|moving|switch(?:e[sd])?|switching|correct(?:s|ed|ing)?|fix(?:e[sd])?|swap(?:s|ped)?)\b[^.!?\n]{0,60}?\bfrom\s+([^!?\n]{1,160}?)\s+(?:to|into)\s/giu;
-const ARROW = /[^\s,;:]+(?:[ \t]+[^\s,;:→]+){0,6}?[ \t]*(?:→|->|=>)/gu;
+const REPLACED = /\b(?:change[sd]?|changing|update[sd]?|updating|move[sd]?|moving|switch(?:e[sd])?|switching|correct(?:s|ed|ing)?|fix(?:e[sd])?|swap(?:s|ped)?|replac(?:e[sd]?|ing))\b(?:\s+(?:the|my|our|his|her|their))?(?:\s+(?:old\s+)?(?:address|phone(?:\s+number)?|number|e-?mail|zip(?:\s+code)?|post(?:al\s+)?code|street))?\s+(?:from\s+)?((?:[^!?\n;.]|\.(?!\s)){1,120}?)\s+(?:to|into|with)\s/giu;
 
 /** The words and numbers of a text, space-separated with a space at each end, so whole words match. */
 const key = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
@@ -48,13 +50,14 @@ export const hyperOfficeWithoutFileNames = (text: string) => blankOut(text, FILE
 export function hyperOfficeOwnerValues(request: string): HyperOfficeOwnerValue[] {
   request = blankOut(blankOut(request, FILE_NAME), DATE);
   // The old value of a change is blanked out as a whole, however many parts it has.
-  request = request.replace(REPLACED, (match, old: string) => match.replace(old, ' '.repeat(old.length))).replace(ARROW, match => ' '.repeat(match.length));
+  request = request.replace(REPLACED, (match, old: string) => match.replace(old, ' '.repeat(old.length)));
   const found: Array<HyperOfficeOwnerValue & { at: number }> = [];
   let rest = request;
   const take = (kind: HyperOfficeValueKind, pattern: RegExp, keep: (text: string) => boolean = () => true) => {
     for (const match of rest.matchAll(pattern)) {
       const text = match[0].trim(), at = match.index!;
-      if (!keep(text) || UNWANTED.test(request.slice(0, at))) continue;
+      // "775-555-0100 -> 775-555-0177": the value before an arrow is the old one.
+      if (!keep(text) || UNWANTED.test(request.slice(0, at)) || /^\s*(?:→|->|=>)/.test(request.slice(at + match[0].length))) continue;
       found.push({ kind, text, at });
     }
     // A value found is blanked out, so a phone right after a ZIP ("NV 89501 (775) 555-0177") is read on its own.
@@ -63,6 +66,7 @@ export function hyperOfficeOwnerValues(request: string): HyperOfficeOwnerValue[]
   take('email', EMAIL);
   take('street', STREET);
   take('postal', POSTAL);
+  take('postal', LABELLED_POSTAL);
   take('phone', PHONE, text => !NOT_PHONE.test(text) && digits(text).length >= 7 && digits(text).length <= 15);
   const seen = new Set<string>();
   return found.sort((a, b) => a.at - b.at).filter(value => {
@@ -74,7 +78,10 @@ export function hyperOfficeOwnerValues(request: string): HyperOfficeOwnerValue[]
 /** The values none of the texts hold, read across line breaks and with any punctuation between their parts. */
 export function hyperOfficeMissingValues(values: readonly HyperOfficeOwnerValue[], texts: readonly string[]): HyperOfficeOwnerValue[] {
   const joined = texts.join('\n'), all = key(joined);
-  return values.filter(value => value.kind === 'phone' ? !phonePattern(value.text).test(joined) : !all.includes(key(value.text)));
+  // An email is matched whole: "mia+sales@" is not "mia.sales@".
+  const emails = new Set((joined.match(EMAIL) ?? []).map(email => email.toLowerCase()));
+  return values.filter(value => value.kind === 'phone' ? !phonePattern(value.text).test(joined)
+    : value.kind === 'email' ? !emails.has(value.text.toLowerCase()) : !all.includes(key(value.text)));
 }
 
 /** The kinds of value a template blank is for: "STREET ADDRESS" takes a street, "CITY, STATE AND ZIP CODE" a postcode. */

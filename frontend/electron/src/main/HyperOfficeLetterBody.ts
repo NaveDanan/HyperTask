@@ -38,9 +38,11 @@ export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
 export function hyperOfficeAsksForMessage(request: string): boolean {
   // A file name ("Invitation.docx") says nothing about the message.
   request = hyperOfficeWithoutFileNames(request);
-  // "The same letter template" reuses the design, not the wording.
-  // "Keep the body font" or "keep the text formatting" is about the look, not the wording.
-  if (/\bsame\s+(?:text|body|wording|message|content|invitation|letter\b(?!\s+(?:template|design|layout|format|style)))\b|\bkeep\s+(?:the\s+)?(?:body|text|wording|message|content)\b(?!\s+(?:font|fonts|formatting|format|style|styles|size|colou?rs?|margins?|layout|alignment|direction|spacing))|אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)/iu.test(request)) return false;
+  // "Keep the body font" or "keep the same text formatting" is about the look, not the wording; "the same letter
+  // template" or "the same invitation template" reuses the design.
+  const look = String.raw`(?!\s+(?:font|fonts|formatting|format|style|styles|size|colou?rs?|margins?|layout|alignment|direction|spacing|template|design))`;
+  if (new RegExp(String.raw`\bsame\s+(?:text|body|wording|message|content|invitation|letter)\b${look}|\b(?:keep|leave)\s+(?:the\s+)?(?:body|text|wording|message|content)\b${look}|\b(?:do\s+not|don't|dont|never)\s+(?:change|rewrite|reword|touch|edit)\s+(?:the\s+)?(?:body|text|wording|message|content)\b${look}|`
+    + String.raw`אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)`, 'iu').test(request.replace(/[’‘]/g, "'"))) return false;
   // Verbs only: "information", "invitation" or "reminder" alone do not ask for a message; "a thank-you letter" does.
   return /\bthank(?:ed|ing)?\s+(?!you\b|u\b)\p{L}|\bthank(?:s|[\s-]+you)\s+(?:letter|note|card|message|e-?mail)\b|\b(?:write|send|draft|make|create)\s+(?:an?\s+|the\s+)?(?:\p{L}+\s+)?(?:invitation|thank[\s-]+you)\b|\binvit(?:e|es|ed|ing)\b|\binform(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\blet\s+(?:him|her|them)\s+know\b|\bsay(?:ing)?\s+(?:thanks|thank[\s-]+you|that|how)\b|\bapologi[sz](?:e|es|ed|ing)\b|\bcongratulat(?:e|es|ed|ing)\b|\bremind(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\bannounc(?:e|es|ed|ing)\b|\bwelcome\s+(?:him|her|them)\b|\btell\s+(?:him|her|them)\b|\bwrite\s+(?:about|that|to\s+say)\b|מכתב\s+(?:תודה|הזמנה|ברכה|התנצלות)|להודות|להזמין|הזמינו|תזמין|לספר\s+ל|להודיע|לברך|להזכיר|להתנצל|לכתוב\s+ש/iu.test(request);
 }

@@ -835,8 +835,14 @@ describe('a template fill puts each owner value in its own block (s4-en-reuse, s
  });
  it('asks again for a value missing from a line that holds part of the address',async()=>{
   const {result,line,complete}=await run(request,[{...right,s3:['Salem','OR'],s10:['8 Cedar Lane','Reno','NV 89501']},{s3:['Salem','OR 97301']}]);
-  expect(JSON.parse(complete.mock.calls[1][1]).lines.map((l:{id:string})=>l.id)).toEqual(['s3']);
+  expect(JSON.parse(complete.mock.calls[1][1]).lines.map((l:{id:string})=>l.id)).toEqual(['s2','s3']);
   expect(line('s3')).toBe('Salem, OR 97301');
+  expect(result.missing_values).toBeUndefined();
+ });
+ it('asks again for the ZIP left out of the sender\'s combined address line',async()=>{
+  const {result,line,complete}=await run(request,[{...right,s10:['8 Cedar Lane','Reno','NV']},{s10:['8 Cedar Lane','Reno','NV 89501']}]);
+  expect(JSON.parse(complete.mock.calls[1][1]).lines.map((l:{id:string})=>l.id)).toEqual(['s2','s10']);
+  expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
   expect(result.missing_values).toBeUndefined();
  });
  it('raises nothing for numbers and names that are not meant to be in the letter',async()=>{
@@ -917,10 +923,19 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  it('writes a body sentence with a field in it as part of the message',async()=>{
   const withField=['Ada Moss','41 Birch Road','Dear Ada Moss,','Tell us about your visit to [Company Name] in a few warm words here.',S2,S3,'Warm regards,','Ben Hale']
    .map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
-  const {result,line,written}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting Acme and invite her back next month.',{targets:['t4'],literals:[]},false,withField);
+  // The plan gives the sentence only its field value; the sentence is still written whole with the message.
+  const {result,line,written}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting Acme and invite her back next month. My number is 775-555-0177.',{targets:['t4'],literals:[{id:'t4',value:'Acme'}]},false,withField);
   expect(result.error).toBeUndefined();
   expect((written[0].blocks as Array<{id:string;letterBody?:string}>).find(block=>block.id==='t4')?.letterBody).toBeTruthy();
   expect(line('t4')).not.toContain('[Company Name]');
+  expect(line('t4')).not.toBe('Acme');
+  // The only blank sits in a body sentence: the owner's number is still checked.
+  expect(result.missing_values).toEqual(['775-555-0177']);
+ });
+ it('still names sample text the owner quoted only to point at the paragraph to replace',async()=>{
+  const {result}=await run(request+' Replace the paragraph starting "This is where the body" with a message thanking her for visiting.',{targets:['t4'],literals:[]},'exact');
+  expect(result.error).toBeUndefined();
+  expect(result.sample_text_left).toEqual([{id:'t4',text:S1},{id:'t12',text:S1}]);
  });
  it('keeps the owner\'s exact wording for a body paragraph, even when it shares words with the sample',async()=>{
   const own='This is where the body of our thank-you letter goes: thank you for visiting, and do come back.';
