@@ -42,6 +42,17 @@ describe('the concrete values an owner gives for a template fill', () => {
     expect(hyperOfficeOwnerValues('Dated 2026-12-24. 8 Cedar Lane, from letter-20261224-final.docx.')).toEqual([{ kind: 'street', text: '8 Cedar Lane' }]);
   });
 
+  it('skips every part of an old value being changed, and reads a phone right after a ZIP', () => {
+    expect(hyperOfficeOwnerValues('Change the address from 41 Birch Road, Salem, OR 97301 to 8 Cedar Lane, Reno, NV 89501.')).toEqual([
+      { kind: 'street', text: '8 Cedar Lane' }, { kind: 'postal', text: '89501' }]);
+    expect(hyperOfficeOwnerValues('Change the phone from "775-555-0100" to "775-555-0177".')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('Update my phone from (775) 555-0100 to (775) 555-0177.')).toEqual([{ kind: 'phone', text: '(775) 555-0177' }]);
+    expect(hyperOfficeOwnerValues('Address the letter from ben@brightside.test to ada@moss.test.').map(value => value.text)).toEqual(['ben@brightside.test', 'ada@moss.test']);
+    expect(hyperOfficeOwnerValues('Sign as Ben Hale, 8 Cedar Lane, Reno, NV 89501 (775) 555-0177.')).toEqual([
+      { kind: 'street', text: '8 Cedar Lane' }, { kind: 'postal', text: '89501' }, { kind: 'phone', text: '(775) 555-0177' }]);
+    expect(hyperOfficeOwnerValues('Use "Invite 20261224 final.docx" and 2026.12.24 for the date.')).toEqual([]);
+  });
+
   it('reads which kinds of value a blank is for', () => {
     expect(hyperOfficeBlankKinds('STREET ADDRESS')).toEqual(['street', 'postal']);
     expect(hyperOfficeBlankKinds('CITY, STATE AND ZIP CODE')).toEqual(['postal']);

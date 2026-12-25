@@ -4,6 +4,7 @@
  * carry it, and a paragraph that still says what the template's sample said is caught.
  */
 import { hyperOfficeBlankSpans } from './HyperOfficeBlanks';
+import { hyperOfficeWithoutFileNames } from './HyperOfficeOwnerValues';
 
 type Block = { id: string; text: string; body: boolean };
 
@@ -12,6 +13,9 @@ const CLOSING = /^\s*(?:Sincerely|Yours|Kind regards|Best regards|Warm regards|R
 const short = (text: string, most: number) => text.trim().split(/\s+/).length <= most;
 
 /** The ids of every paragraph between a greeting and the closing after it, all copies together, in order. */
+/** A sentence of more than six words, not a field line ("STREET ADDRESS | CITY NAME, STATE NAME ZIP CODE"). */
+export const hyperOfficeNarrative = (text: string) => !short(text, 6) && /[.!?:]\s*$/u.test(text.trim());
+
 export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
   const ids: string[] = [];
   let open: string[] | undefined;
@@ -20,8 +24,9 @@ export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
     if (short(block.text, 8) && GREETING.test(block.text)) { open = []; continue; }
     if (!open) continue;
     if (short(block.text, 5) && CLOSING.test(block.text)) { ids.push(...open); open = undefined; continue; }
-    // A blank line inside the body ("PHONE NUMBER") is filled, not written.
-    if (!hyperOfficeBlankSpans(block.text).length) open.push(block.id);
+    // A blank line inside the body ("PHONE NUMBER") is filled, not written; a sentence with a field in it ("Tell us about
+    // your visit to [Company Name] here.") is sample text like any other.
+    if (!hyperOfficeBlankSpans(block.text).length || hyperOfficeNarrative(block.text)) open.push(block.id);
   }
   return ids;
 }
@@ -32,11 +37,12 @@ export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
  */
 export function hyperOfficeAsksForMessage(request: string): boolean {
   // A file name ("Invitation.docx") says nothing about the message.
-  request = request.replace(/[^\s"'“”«»<>]+\.(?:docx?|dotx?|pptx?|potx|pdf)(?![\p{L}\p{N}])/giu, ' ');
+  request = hyperOfficeWithoutFileNames(request);
   // "The same letter template" reuses the design, not the wording.
-  if (/\bsame\s+(?:text|body|wording|message|content|letter\b(?!\s+(?:template|design|layout|format|style)))\b|\bkeep\s+(?:the\s+)?(?:body|text|wording|message|content)\b|אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)/iu.test(request)) return false;
+  // "Keep the body font" or "keep the text formatting" is about the look, not the wording.
+  if (/\bsame\s+(?:text|body|wording|message|content|invitation|letter\b(?!\s+(?:template|design|layout|format|style)))\b|\bkeep\s+(?:the\s+)?(?:body|text|wording|message|content)\b(?!\s+(?:font|fonts|formatting|format|style|styles|size|colou?rs?|margins?|layout|alignment|direction|spacing))|אותו\s+(?:טקסט|תוכן|נוסח)|(?:השאר|תשאיר|להשאיר)\s+את\s+(?:הטקסט|התוכן|הנוסח)/iu.test(request)) return false;
   // Verbs only: "information", "invitation" or "reminder" alone do not ask for a message; "a thank-you letter" does.
-  return /\bthank(?:ed|ing)?\s+(?!you\b|u\b)\p{L}|\bthank(?:s|[\s-]+you)\s+(?:letter|note|card|message|e-?mail)\b|\b(?:write|send|draft|make|create)\s+(?:an?\s+|the\s+)?(?:\p{L}+\s+)?(?:invitation|thank[\s-]+you)\b|\binvit(?:e|es|ed|ing)\b|\binform(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\blet\s+(?:him|her|them)\s+know\b|\bapologi[sz](?:e|es|ed|ing)\b|\bcongratulat(?:e|es|ed|ing)\b|\bremind(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\bannounc(?:e|es|ed|ing)\b|\bwelcome\s+(?:him|her|them)\b|\btell\s+(?:him|her|them)\b|\bwrite\s+(?:about|that|to\s+say)\b|מכתב\s+(?:תודה|הזמנה|ברכה|התנצלות)|להודות|להזמין|הזמינו|תזמין|לספר\s+ל|להודיע|לברך|להזכיר|להתנצל|לכתוב\s+ש/iu.test(request);
+  return /\bthank(?:ed|ing)?\s+(?!you\b|u\b)\p{L}|\bthank(?:s|[\s-]+you)\s+(?:letter|note|card|message|e-?mail)\b|\b(?:write|send|draft|make|create)\s+(?:an?\s+|the\s+)?(?:\p{L}+\s+)?(?:invitation|thank[\s-]+you)\b|\binvit(?:e|es|ed|ing)\b|\binform(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\blet\s+(?:him|her|them)\s+know\b|\bsay(?:ing)?\s+(?:thanks|thank[\s-]+you|that|how)\b|\bapologi[sz](?:e|es|ed|ing)\b|\bcongratulat(?:e|es|ed|ing)\b|\bremind(?:s|ed|ing)?\b(?!\s+(?:me|us)\b)|\bannounc(?:e|es|ed|ing)\b|\bwelcome\s+(?:him|her|them)\b|\btell\s+(?:him|her|them)\b|\bwrite\s+(?:about|that|to\s+say)\b|מכתב\s+(?:תודה|הזמנה|ברכה|התנצלות)|להודות|להזמין|הזמינו|תזמין|לספר\s+ל|להודיע|לברך|להזכיר|להתנצל|לכתוב\s+ש/iu.test(request);
 }
 
 const words = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));

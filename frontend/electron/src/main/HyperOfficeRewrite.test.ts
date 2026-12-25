@@ -724,6 +724,24 @@ describe('a template fill writes only the blanks',()=>{
   expect(result.sample_text_left).toEqual([{id:'g2',text:'Thank you for choosing our garden service this spring.'}]);
   expect(String(result.summary)).toContain('still holds the template\'s sample text in g2');
  });
+ it('does not count the owner\'s own quoted wording as sample text in a composed letter',async()=>{
+  const fits:unknown[]=[];
+  const edits=[{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'},{id:'g7',text:'555-0199'}];
+  const complete=vi.fn<Complete>(async(system,user)=>{
+   if(system.includes('Fit the complete draft')){fits.push(JSON.parse(user));return JSON.stringify({edits});}
+   return JSON.stringify({complete:true,issues:[]});
+  });
+  const {result}=await run('Make the garden letter for Mia Stone, signed by Noa Levin, 4 Elm Street, York, phone 555-0199. Thank her, and write the first paragraph exactly as "Thank you for choosing our garden service this spring."',complete,JSON.stringify({title:'Letter',blocks:[{text:'A thank-you letter'}]}));
+  expect(fits).toHaveLength(1);
+  expect(result.sample_text_left).toBeUndefined();
+ });
+ it('fills the blanks the owner gave values for when the planner chose only the body',async()=>{
+  const {complete,asked}=model({targets:['g2'],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request+' Thank her for her order this spring.',complete);
+  expect(asked).toContain('fill');
+  expect(edits?.find(edit=>edit.id==='g7')).toEqual({id:'g7',text:'555-0199'});
+  expect(edits?.find(edit=>edit.id==='g1')).toEqual({id:'g1',text:'Dear Mia Stone,'});
+ });
  it('keeps a blank the owner\'s quoted pair filled and asks only for the blank left on that line',async()=>{
   const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['York'],g7:['555-0199']}]);
   const {edits}=await run(request+' Just fill "STREET ADDRESS" with "4 Elm Street" and keep everything else as it is.',complete);
@@ -815,6 +833,12 @@ describe('a template fill puts each owner value in its own block (s4-en-reuse, s
   expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
   expect((result.unfilled_blanks as Array<{id:string}>).map(blank=>blank.id)).toEqual(['s3']);
  });
+ it('asks again for a value missing from a line that holds part of the address',async()=>{
+  const {result,line,complete}=await run(request,[{...right,s3:['Salem','OR'],s10:['8 Cedar Lane','Reno','NV 89501']},{s3:['Salem','OR 97301']}]);
+  expect(JSON.parse(complete.mock.calls[1][1]).lines.map((l:{id:string})=>l.id)).toEqual(['s3']);
+  expect(line('s3')).toBe('Salem, OR 97301');
+  expect(result.missing_values).toBeUndefined();
+ });
  it('raises nothing for numbers and names that are not meant to be in the letter',async()=>{
   const ask=request.replace('Just fill','Make it like the 2025 letter (Partnership-2025.docx, 2 pages), with 775-555-0177 instead of the old 775-555-0100. Just fill');
   const {result,complete}=await run(ask,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
@@ -837,7 +861,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   t6:'Just reply to this letter and we will save a place for you and anyone you would like to bring.'};
  const paraphrase='This is where your letter body goes. To change a detail, select the text and type it in.';
  type Complete=(system:string,user:string,signal:AbortSignal,options?:{plan?:boolean})=>Promise<string>;
- const run=async(request:string,plan:unknown,stubborn:boolean,blocks=source)=>{
+ const run=async(request:string,plan:unknown,stubborn:boolean|'exact',blocks=source)=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-body-'));
   const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
   const written:Array<Record<string,unknown>>=[];
@@ -848,7 +872,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
    const ids=(JSON.parse(user).blocks as Array<{id:string}>).map(block=>block.id);
    if(system.includes('Write fresh text')){drafts++;written.push(JSON.parse(user));}
    // The first draft, and every draft of a stubborn model, says the first sample paragraph again in other words.
-   const text=(id:string)=>id==='t4'&&(drafts===1||stubborn)?paraphrase:message[id] ?? 'Unused.';
+   const text=(id:string)=>id==='t4'&&stubborn==='exact'?S1:id==='t4'&&(drafts===1||stubborn)?paraphrase:message[id] ?? 'Unused.';
    return JSON.stringify(Object.fromEntries(ids.map(id=>[id,[text(id),text(id),text(id)]])));
   });
   try {
@@ -883,6 +907,20 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(line('t4')).toBe(paraphrase);
   expect(result.sample_text_left).toEqual([{id:'t4',text:paraphrase},{id:'t12',text:paraphrase}]);
   expect(String(result.summary)).toContain('still holds the template\'s sample text in t4, t12');
+ });
+ it('names a paragraph the writer keeps returning unchanged, instead of failing the run',async()=>{
+  const {result,line}=await run(request,{targets:['t4'],literals:[]},'exact');
+  expect(result.error).toBeUndefined();
+  expect(line('t5')).toBe(message.t5);
+  expect(result.sample_text_left).toEqual([{id:'t4',text:S1},{id:'t12',text:S1}]);
+ });
+ it('writes a body sentence with a field in it as part of the message',async()=>{
+  const withField=['Ada Moss','41 Birch Road','Dear Ada Moss,','Tell us about your visit to [Company Name] in a few warm words here.',S2,S3,'Warm regards,','Ben Hale']
+   .map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const {result,line,written}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting Acme and invite her back next month.',{targets:['t4'],literals:[]},false,withField);
+  expect(result.error).toBeUndefined();
+  expect((written[0].blocks as Array<{id:string;letterBody?:string}>).find(block=>block.id==='t4')?.letterBody).toBeTruthy();
+  expect(line('t4')).not.toContain('[Company Name]');
  });
  it('keeps the owner\'s exact wording for a body paragraph, even when it shares words with the sample',async()=>{
   const own='This is where the body of our thank-you letter goes: thank you for visiting, and do come back.';

@@ -8,6 +8,8 @@ describe('the body of a template letter', () => {
     const copy = ['Ada Moss', 'Dear Ada Moss,', 'Sample paragraph one.', 'PHONE NUMBER', 'Sample paragraph two.', 'Warm regards,', 'Ben Hale'];
     expect(hyperOfficeLetterBody(blocks([...copy, ...copy]))).toEqual(['b3', 'b5', 'b10', 'b12']);
     expect(hyperOfficeLetterBody(blocks(['שלום נועה,', 'פסקה לדוגמה.', 'בברכה חמה,']))).toEqual(['b2']);
+    // A sentence with a field in it is body text; a field line is not.
+    expect(hyperOfficeLetterBody(blocks(['Dear NAME,', 'Type the details of your visit to [Company Name] here.', 'PHONE NUMBER', 'Sincerely,']))).toEqual(['b2']);
     // No closing after the greeting: nothing is taken as the body.
     expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'Some text.']))).toEqual([]);
   });
@@ -23,6 +25,12 @@ describe('the body of a template letter', () => {
     // A noun or a file name is not a message.
     expect(hyperOfficeAsksForMessage('Just fill in the recipient information and keep everything else as it is.')).toBe(false);
     expect(hyperOfficeAsksForMessage('Fill Invitation.docx for Ada Moss.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Use "Invite Letter.docx" for Mia.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Send the same invitation to Mia.')).toBe(false);
+    expect(hyperOfficeAsksForMessage('Use my letter for Mia and say thank you for visiting.')).toBe(true);
+    // Keeping the look of the body is not keeping its wording.
+    expect(hyperOfficeAsksForMessage('Thank her for visiting. Keep the body font and margins.')).toBe(true);
+    expect(hyperOfficeAsksForMessage('Invite her back. Keep the text formatting.')).toBe(true);
   });
 
   it('knows a draft that says the sample again in other words', () => {
