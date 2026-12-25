@@ -1,6 +1,6 @@
 // Adapted from OpenBot app/src/lib/markdown.tsx. Copyright (c) 2026 CopilotKit. MIT, see LICENSE.
 import { defaultRehypePlugins, defaultTranslations, detectTextDirection, Streamdown, type AllowElement, type StreamdownTranslations } from 'streamdown';
-import { code } from '@streamdown/code';
+import { code, type CodeHighlighterPlugin } from '@streamdown/code';
 import { cn } from '@/lib/utils';
 import { hasMixedDirection, textDirection, textIsolatedRanges } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
@@ -204,6 +204,15 @@ function HyperMarkdownFileLink({ node: _node, 'data-href': href, children, ...gi
   // What Streamdown gives the wrapper in the link's place (data-block in a <pre>) belongs to the link as drawn.
   return Object.keys(given).length && isValidElement<Record<string, unknown>>(link) ? cloneElement(link, given) : <>{children as ReactNode}</>;
 }
+/** A code block with a longer line is shown plain: shiki tokenises a long line in about quadratic time on the page's thread. */
+export const HYPER_MARKDOWN_HIGHLIGHT_LINE = 2_000;
+
+/** Streamdown's shiki plugin, except that a block with a very long line keeps its plain text (a null result is never replaced). */
+export const hyperMarkdownCode: CodeHighlighterPlugin = {
+  ...code,
+  highlight: (options, callback) => options.code.split('\n').some(line => line.length > HYPER_MARKDOWN_HIGHLIGHT_LINE) ? null : code.highlight(options, callback),
+};
+
 /** Streamdown's own inline code look, kept for code that names no file. */
 function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper-link-label': inLink, ...props }: ComponentProps<'code'> & { node?: unknown; 'data-hyper-link-label'?: unknown }) {
   const files = useContext(HyperMarkdownFiles);
@@ -233,7 +242,7 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
     : fragmentLinks ? (directional ? directionalFragmentRehypePlugins : fragmentRehypePlugins) : directional ? directionalRehypePlugins : undefined;
   const markdown = <HyperMarkdownFiles.Provider value={fileLinks}><Streamdown
     key={fileLinks ? 'files' : 'plain'}
-    plugins={{ code }}
+    plugins={{ code: hyperMarkdownCode }}
     // A document is parsed whole, so heading ids are unique across it; chat keeps streaming.
     mode={fragmentLinks ? 'static' : undefined}
     translations={hyperMarkdownTranslations(tr)}
