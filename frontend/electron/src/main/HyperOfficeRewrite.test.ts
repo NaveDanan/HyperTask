@@ -710,29 +710,36 @@ describe('a template fill writes only the blanks',()=>{
   expect(asked).toEqual(['fill']);
   expect(edits?.[0]).toEqual({id:'g1',text:'Dear Mia Stone,'});
  });
- it('checks a composed letter for instruction text left in its body, and keeps a correction only when it is better',async()=>{
+ it('names instruction text a composed letter left in its body, without asking again',async()=>{
+  const sample='This is where the body of your letter goes: select the text and start typing.';
+  const withSample=source.map(b=>b.id==='g2'?{...b,text:sample,characters:sample.length}:b);
+  let fits=0;
+  const complete=vi.fn<Complete>(async(system)=>{
+   if(system.includes('Fit the complete draft')){fits++;return JSON.stringify({edits:[{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'}]});}
+   return JSON.stringify({complete:true,issues:[]});
+  });
+  const {result}=await run('Make the garden letter for Mia Stone, signed by Noa Levin. Thank her for her order this spring.',complete,JSON.stringify({title:'Letter',blocks:[{text:'A thank-you letter'}]}),withSample);
+  expect(fits).toBe(1);
+  expect(result.sample_text_left).toEqual([{id:'g2',text:sample}]);
+  expect(String(result.summary)).toContain('instruction text in g2');
+ });
+ it('accepts a composed sentence the owner quoted, even when it reads like instruction text',async()=>{
   const sample='This is where your letter goes: select the text and start typing.';
   const withSample=source.map(b=>b.id==='g2'?{...b,text:sample,characters:sample.length}:b);
-  const base=[{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'},{id:'g7',text:'555-0199'}];
-  const compose=async(second:Array<{id:string;text:string}>)=>{
-   const fits:Array<Record<string,unknown>>=[];
-   const complete=vi.fn<Complete>(async(system,user)=>{
-    if(system.includes('Fit the complete draft')){fits.push(JSON.parse(user));return JSON.stringify({edits:fits.length===1?base:second});}
-    return JSON.stringify({complete:true,issues:[]});
-   });
-   const out=await run('Make the garden letter for Mia Stone, signed by Noa Levin, 4 Elm Street, York, phone 555-0199. Thank her for her order this spring.',complete,JSON.stringify({title:'Letter',blocks:[{text:'A thank-you letter'}]}),withSample);
-   return {...out,fits};
-  };
-  const better=await compose([...base,{id:'g2',text:'Thank you for your order this spring; we loved planting your new beds.'}]);
-  expect(better.fits).toHaveLength(2);
-  expect(better.fits[1].feedback).toMatchObject({stillInstructionText:['g2']});
-  expect(better.edits?.find(edit=>edit.id==='g2')?.text).toContain('Thank you for your order');
-  expect(better.result.sample_text_left).toBeUndefined();
-  // A correction that fixes nothing and changes other lines is dropped: the first letter is kept and the paragraph named.
-  const worse=await compose(base.map(edit=>edit.id==='g1'?{...edit,text:'Dear Mia,'}:edit));
-  expect(worse.edits?.find(edit=>edit.id==='g1')).toEqual({id:'g1',text:'Dear Mia Stone,'});
-  expect(worse.result.sample_text_left).toEqual([{id:'g2',text:sample}]);
-  expect(String(worse.result.summary)).toContain('instruction text in g2');
+  const own='Select the text and start typing to practice your new skills.';
+  let fits=0;
+  const complete=vi.fn<Complete>(async(system)=>{
+   if(system.includes('Fit the complete draft')){fits++;return JSON.stringify({edits:[{id:'g1',text:'Dear Mia Stone,'},{id:'g2',text:own}]});}
+   return JSON.stringify({complete:true,issues:[]});
+  });
+  const {result}=await run(`Make the garden letter for Mia Stone and invite her to a class. Include this exact sentence: "${own}"`,complete,JSON.stringify({title:'Letter',blocks:[{text:'An invitation'}]}),withSample);
+  expect(fits).toBe(1);
+  expect(result.sample_text_left).toBeUndefined();
+ });
+ it('makes no fill call for an address the owner only mentions when changing other text',async()=>{
+  const {complete,asked}=model({targets:['g2'],literals:[]},[]);
+  await run('For the garden letter to 9 Oak Row, Leeds, reword the thank-you line.',complete);
+  expect(asked).not.toContain('fill');
  });
  it('does not count the owner\'s own quoted wording as sample text in a composed letter',async()=>{
   const fits:unknown[]=[];
@@ -745,9 +752,11 @@ describe('a template fill writes only the blanks',()=>{
   expect(fits).toHaveLength(1);
   expect(result.sample_text_left).toBeUndefined();
  });
- it('fills the blanks the owner gave values for when the planner chose only the body',async()=>{
+ it('fills the blanks of a template letter when the planner chose only its instruction text',async()=>{
+  const sample='This is where your letter goes: select the text and start typing.';
+  const withSample=source.map(b=>b.id==='g2'?{...b,text:sample,characters:sample.length}:b);
   const {complete,asked}=model({targets:['g2'],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
-  const {edits}=await run(request+' Thank her for her order this spring.',complete);
+  const {edits}=await run(request+' Thank her for her order this spring.',complete,undefined,withSample);
   expect(asked).toContain('fill');
   expect(edits?.find(edit=>edit.id==='g7')).toEqual({id:'g7',text:'555-0199'});
   expect(edits?.find(edit=>edit.id==='g1')).toEqual({id:'g1',text:'Dear Mia Stone,'});
@@ -783,7 +792,7 @@ describe('a template fill writes only the blanks',()=>{
  });
 });
 
-describe('a template fill puts each owner value in its own block (s4-en-reuse, sender address)',()=>{
+describe('a template fill tells the id-to-value call which block each blank line is in (s4-en-reuse, sender address)',()=>{
  // Recorded 2026-12-25: the sender's address line under the closing was filled with the recipient's address. The
  // sender's street and ZIP were nowhere in the file, and the tool still reported success.
  const letter=['RECIPIENT FIRST AND LAST NAME','STREET ADDRESS','CITY, STATE AND ZIP CODE','PHONE NUMBER','Dear RECIPIENT NAME,',
@@ -811,50 +820,14 @@ describe('a template fill puts each owner value in its own block (s4-en-reuse, s
    return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,complete};
   } finally {fs.rmSync(directory,{recursive:true,force:true});}
  };
- it('tells the fill call which block each line stands in, and moves the sender\'s address into the sender\'s line',async()=>{
-  const {result,line,complete}=await run(request,[{...right,s10:['41 Birch Road','Salem','OR 97301']},{s10:['8 Cedar Lane','Reno','NV 89501']}]);
+ it('tells the fill call which block each line stands in, and that a block after the closing is the sender\'s',async()=>{
+  const {line,complete}=await run(request,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
   const first=JSON.parse(complete.mock.calls[0][1]);
   expect(first.lines.find((l:{id:string})=>l.id==='s2')).toMatchObject({group:1,follows:null});
   expect(first.lines.find((l:{id:string})=>l.id==='s10')).toMatchObject({group:2,follows:'Sincerely,'});
-  expect(complete.mock.calls[0][0]).toContain('sender');
-  // One correction, for the lines of that kind that repeat one another, naming the values that were nowhere in the letter.
-  const second=JSON.parse(complete.mock.calls[1][1]);
-  expect(second.lines.map((l:{id:string})=>l.id)).toEqual(['s2','s3','s10']);
-  expect(second.lines[2]).toMatchObject({now:'41 Birch Road | Salem, OR 97301',group:2,follows:'Sincerely,'});
-  expect(second.correction.missing).toEqual(['8 Cedar Lane','89501']);
-  expect(complete).toHaveBeenCalledTimes(2);
-  expect(line('s2')).toBe('41 Birch Road');
-  expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
-  expect(result.missing_values).toBeUndefined();
-  expect(String(result.summary)).not.toContain('not in the file');
- });
- it('names a value still missing after the one correction, so the reply cannot call the letter complete',async()=>{
-  const wrong={...right,s10:['41 Birch Road','Salem','OR 97301']};
-  const {result,line,complete}=await run(request,[wrong,{s10:['41 Birch Road','Salem','OR 97301']}]);
-  expect(complete).toHaveBeenCalledTimes(2);
-  expect(line('s10')).toBe('41 Birch Road | Salem, OR 97301');
-  expect(result.missing_values).toEqual(['8 Cedar Lane','89501']);
-  expect(String(result.summary)).toContain('not in the file: "8 Cedar Lane", "89501"');
- });
- it('keeps listing a line still unfilled after the address correction moved another value',async()=>{
-  const {s3:_s3,...withoutCity}=right;
-  const ask=request+' Fill "STATE AND ZIP CODE" with "OR 97301".';
-  const {result,line}=await run(ask,[{...withoutCity,s10:['41 Birch Road','Salem','OR 97301']},{},{s10:['8 Cedar Lane','Reno','NV 89501']}]);
-  expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
-  expect((result.unfilled_blanks as Array<{id:string}>).map(blank=>blank.id)).toEqual(['s3']);
- });
- it('raises nothing for a value the letter has no copied line for',async()=>{
-  const ask=request.replace('Just fill','She moved there from 9 Oak Row last month. If anything is unclear, call me on 617-555-0199. Just fill');
-  const {result,complete}=await run(ask,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
+  expect(complete.mock.calls[0][0]).toContain('a block after the letter text or after a closing such as "Sincerely," or "Kind regards," is the sender\'s');
   expect(complete).toHaveBeenCalledTimes(1);
-  expect(result.missing_values).toBeUndefined();
-  expect(String(result.summary)).not.toContain('Check this');
- });
- it('raises nothing for numbers and names that are not meant to be in the letter',async()=>{
-  const ask=request.replace('Just fill','Make it like the 2025 letter (Partnership-2025.docx, 2 pages), with 775-555-0177 instead of the old 775-555-0100. Just fill');
-  const {result,complete}=await run(ask,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
-  expect(complete).toHaveBeenCalledTimes(1);
-  expect(result.missing_values).toBeUndefined();
+  expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
  });
 });
 
@@ -863,7 +836,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  // letter body", fonts, colours) under a correct name, address and date; the one paragraph chosen was paraphrased.
  const S1='This is where the body of your letter goes. To change any detail, select the text and start typing.';
  const S2='Tip: want to change the fonts? On the HOME tab, pick font pair 2 from the Fonts menu.';
- const S3='To restore the original colors or fonts, open the Design tab and choose Reset to the theme.';
+ const S3='To change the fonts or colors back to the original ones, click here to reset the theme.';
  const copy=['Ada Moss','41 Birch Road','Dear Ada Moss,',S1,S2,S3,'Warm regards,','Ben Hale'];
  const source=[...copy,...copy].map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
  const message:Record<string,string>={
@@ -913,7 +886,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(JSON.stringify(written.at(-1))).toContain('stillInstructionText');
   expect(result.sample_text_left).toBeUndefined();
  });
- it('names a paragraph that still says the sample after that one more draft, so the reply cannot call the letter complete',async()=>{
+ it('names a paragraph that still says the sample after that one more draft',async()=>{
   const {result,line}=await run(request,{targets:['t4'],literals:[]},true);
   expect(line('t4')).toBe(paraphrase);
   expect(result.sample_text_left).toEqual([{id:'t4',text:paraphrase},{id:'t12',text:paraphrase}]);
