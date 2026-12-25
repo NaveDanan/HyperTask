@@ -857,18 +857,21 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   t6:'Just reply to this letter and we will save a place for you and anyone you would like to bring.'};
  const paraphrase='This is where your letter body goes. To change a detail, select the text and type it in.';
  type Complete=(system:string,user:string,signal:AbortSignal,options?:{plan?:boolean})=>Promise<string>;
- const run=async(request:string,plan:unknown,stubborn:boolean|'exact',blocks=source)=>{
+ const run=async(request:string,plan:unknown,stubborn:boolean|'exact',blocks=source,cut:{draft?:string;review?:string}={})=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-body-'));
   const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
   const written:Array<Record<string,unknown>>=[];
-  let drafts=0;
+  let drafts=0,t4Drafts=0;
   const complete=vi.fn<Complete>(async(system,user)=>{
    if(system.startsWith('Plan ALL')||system.startsWith('Audit'))return JSON.stringify(plan);
    if(system.includes('Fill the blanks'))return '{}';
    const ids=(JSON.parse(user).blocks as Array<{id:string}>).map(block=>block.id);
-   if(system.includes('Write fresh text')){drafts++;written.push(JSON.parse(user));}
-   // The first draft, and every draft of a stubborn model, says the first sample paragraph again in other words.
-   const text=(id:string)=>id==='t4'&&stubborn==='exact'?S1:id==='t4'&&(drafts===1||stubborn)?paraphrase:message[id] ?? 'Unused.';
+   if(system.includes('Write fresh text')){drafts++;if(ids.includes('t4'))t4Drafts++;written.push(JSON.parse(user));}
+   // A cut-off answer: the runtime marks it, after its own second try.
+   if((system.includes('Write fresh text')&&ids.includes(cut.draft!))||(system.includes('Review Office')&&ids.includes(cut.review!)))
+    throw new HyperOfficeModelError('The model\'s answer was cut off before it was complete.',{cutOff:true});
+   // The first draft of t4, and every draft of a stubborn model, says the first sample paragraph again in other words.
+   const text=(id:string)=>id==='t4'&&stubborn==='exact'?S1:id==='t4'&&(t4Drafts===1||stubborn)?paraphrase:message[id] ?? 'Unused.';
    return JSON.stringify(Object.fromEntries(ids.map(id=>[id,[text(id),text(id),text(id)]])));
   });
   try {
@@ -883,18 +886,19 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
    const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
     context:{request,model:'test',complete}}).catch(error=>({error}));
    const edits=plans.at(-1)?.edits ?? [];
-   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written,drafts:()=>drafts,complete};
+   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written,drafts:()=>drafts,complete,
+    firstRound:()=>written.slice(0,3).flatMap(call=>call.blocks as Array<{id:string;letterBody?:string;letterBodyPart?:string}>)};
   } finally {fs.rmSync(directory,{recursive:true,force:true});}
  };
  const request='Use my saved letter template for a new letter to Ada Moss, 41 Birch Road. Thank her for visiting our studio and invite her back next month. Keep the sender, letterhead and design.';
  it('replaces every sample paragraph on every copy with the message, and drafts a paraphrased one once more',async()=>{
-  const {result,line,written}=await run(request,{targets:['t4'],literals:[]},false);
+  const {result,line,written,firstRound}=await run(request,{targets:['t4'],literals:[]},false);
   expect(result.error).toBeUndefined();
   for(const [id,twin] of [['t4','t12'],['t5','t13'],['t6','t14']]) { expect(line(id)).toBe(message[id]); expect(line(twin)).toBe(message[id]); }
   // The writer is told these paragraphs are the letter body that carries the owner's message.
-  expect((written[0].blocks as Array<{id:string;letterBody?:string}>).map(block=>[block.id,Boolean(block.letterBody)])).toEqual([['t4',true],['t5',true],['t6',true]]);
+  expect(firstRound().map(block=>[block.id,Boolean(block.letterBody)])).toEqual([['t4',true],['t5',true],['t6',true]]);
   // The sample's label, capital words and numbers are not kept: the paragraph is the owner's message now.
-  expect((written[0].blocks as Array<{id:string}>).find(block=>block.id==='t5')).toMatchObject({fixedPrefix:'',technicalMarkers:[],requiredVocabulary:[]});
+  expect(firstRound().find(block=>block.id==='t5')).toMatchObject({fixedPrefix:'',technicalMarkers:[],requiredVocabulary:[]});
   expect(JSON.stringify(written.at(-1))).toContain('stillInstructionText');
   expect(result.sample_text_left).toBeUndefined();
  });
@@ -913,9 +917,9 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  it('fills a standing sentence with a field in it, never rewrites it with the message',async()=>{
   const withField=['Ada Moss','41 Birch Road','Dear Ada Moss,','We look forward to working with [Company Name] again next year.',S1,S3,'Warm regards,','Ben Hale']
    .map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
-  const {result,written}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting and invite her back next month.',{targets:['t5'],literals:[]},false,withField);
+  const {result,firstRound}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting and invite her back next month.',{targets:['t5'],literals:[]},false,withField);
   expect(result.error).toBeUndefined();
-  expect((written[0].blocks as Array<{id:string}>).map(block=>block.id)).toEqual(['t5','t6']);
+  expect(firstRound().map(block=>block.id)).toEqual(['t5','t6']);
   expect((result.unfilled_blanks as Array<{id:string}>).map(blank=>blank.id)).toEqual(['t4']);
  });
  it('still names sample text the owner quoted only to point at the paragraph to replace',async()=>{
@@ -949,6 +953,32 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  });
  const letter=(texts:string[])=>texts.map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
  const thank='Use my saved letter for Ada Moss and thank her for coming to the spring dinner.';
+ // Recorded 2026-12-25: a free model spent its whole answer reasoning over all four letter paragraphs at once and was
+ // cut off, so the Hebrew template produced no file at all.
+ it('drafts and reviews each letter-body paragraph in its own call, without reasoning, told which part it is',async()=>{
+  const {result,written,complete}=await run(request,{targets:['t4'],literals:[]},false);
+  expect(result.error).toBeUndefined();
+  expect(written.slice(0,3).map(call=>(call.blocks as Array<{id:string;letterBodyPart?:string}>).map(block=>[block.id,block.letterBodyPart]))).toEqual([[['t4','1 of 3']],[['t5','2 of 3']],[['t6','3 of 3']]]);
+  const writing=complete.mock.calls.filter(([system])=>system.includes('Write fresh text')||system.includes('Review Office'));
+  expect(writing.length).toBeGreaterThan(0);
+  for(const call of writing) expect(call[3]).toEqual({plan:true,keepOnCutOff:true});
+ });
+ it('keeps the sample of a paragraph whose draft was cut off and names it, instead of throwing the rewrite away',async()=>{
+  const {result,line,written}=await run(request,{targets:['t4'],literals:[]},false,source,{draft:'t5',review:'t6'});
+  expect(result.error).toBeUndefined();
+  expect(line('t4')).toBe(message.t4);
+  // A cut-off review leaves the draft to the checks.
+  expect(line('t6')).toBe(message.t6);
+  expect(line('t5')).toBe(S2);
+  expect(result.sample_text_left).toEqual([{id:'t5',text:S2},{id:'t13',text:S2}]);
+  // The cut-off paragraph is not drafted again.
+  expect(written.filter(call=>(call.blocks as Array<{id:string}>).some(block=>block.id==='t5'))).toHaveLength(1);
+ });
+ it('still ends the rewrite on a cut-off of any other call',async()=>{
+  const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','Warm regards,','Ben Hale']);
+  const {result}=await run(thank,{targets:['t3'],literals:[]},false,finished,{draft:'t3'});
+  expect(String((result.error as Error)?.message)).toContain('cut off');
+ });
  it('never takes Word\'s "click here" prompts in a finished letter for instruction text',async()=>{
   const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','To reply, click here to open the booking form or call 555-0142.',
    'Number of guests: Click or tap here to enter text.','Warm regards,','Ben Hale']);

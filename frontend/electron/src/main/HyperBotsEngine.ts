@@ -186,11 +186,14 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     if (selection) input = { ...input, model: selection.id };
     const secretsBase = ep.apiKey ? [ep.apiKey, `Bearer ${ep.apiKey}`] : [];
     const route = `${ep.baseUrl}\n${input.model}`;
-    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, noReasoningSummary: false, noStream: false, merge: false,
+    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, noReasoningSummary: false, noReasoningOff: false, noStream: false, merge: false,
       window: selection?.contextWindow ?? hyperKnownModelLimits(input.model).contextWindow, output: selection?.maxOutputTokens ?? hyperKnownModelLimits(input.model).maxOutputTokens };
     if (sample) this.caps.set(route, caps);
     const downgraded = new Set<string>();
+    // OpenRouter models reason unless told not to, which can spend a whole answer budget: a call without reasoning says so.
+    const openRouter = /^https:\/\/(?:[^/]+\.)?openrouter\.ai(?:[:/]|$)/i.test(ep.baseUrl);
     for (;;) {
+    const reasoningOff = Boolean(sample && !sample.reasoning && openRouter && !caps.noReasoningOff);
     const activeStream = Boolean(emit || (sampleStream && !caps.noStream));
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: activeStream ? 'text/event-stream' : 'application/json' };
     if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;
@@ -219,7 +222,10 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
           if (!responses || !sample.reasoning || caps.noReasoning || caps.noReasoningSummary) return false;
           caps.noReasoningSummary = true;
           break;
-        case 'reasoning': if (!sample.reasoning || caps.noReasoning) return false; caps.noReasoning = true; break;
+        case 'reasoning':
+          // A model whose reasoning is mandatory refuses it turned off: ask once more without the field, for this route from now on.
+          if (reasoningOff && !responses) { caps.noReasoningOff = true; break; }
+          if (!sample.reasoning || caps.noReasoning) return false; caps.noReasoning = true; break;
         case 'stream': if (!activeStream || caps.noStream) return false; caps.noStream = true; break;
         case 'mergeUserMessages': if (caps.merge) return false; caps.merge = true; break;
         default: return false;
@@ -228,6 +234,7 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     };
     const opts = (responses: boolean) => {
       const value: Record<string, unknown> = { stream: activeStream, ...(selection?.fast && { service_tier: 'priority' }) };
+      if (reasoningOff && !responses) value.reasoning = { enabled: false };
       if (sample && (!sample.reasoning || caps.noReasoning)) return value;
       const effort = sample?.effort ?? selection?.effort;
       const summary = sample?.reasoning && !caps.noReasoningSummary;
@@ -264,7 +271,7 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     }
   }
 
-  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; noReasoningSummary: boolean; noStream: boolean; merge: boolean; window: number; output: number }>();
+  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; noReasoningSummary: boolean; noReasoningOff: boolean; noStream: boolean; merge: boolean; window: number; output: number }>();
 
   /** Models (per base URL) that the endpoint serves only through /responses, learned from its own refusal. */
   private readonly responsesOnly = new Set<string>();

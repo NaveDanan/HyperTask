@@ -3420,6 +3420,11 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
     ['content_filter', /The model's content filter blocked its answer/],
   ] as const)('a %s answer ends the rewrite with what happened, not as a writing correction', async (finish, message) => {
     const edit = managedEdit();
+    // The error says when the answer was cut off, so a rewrite can keep a letter paragraph's sample instead of failing.
+    const run = edit.run;
+    let thrown: unknown;
+    edit.run = async (args, signal, fingerprint, options) => run(args, signal, fingerprint, { ...options!, officeRewrite: { ...options!.officeRewrite!,
+      complete: (...call) => options!.officeRewrite!.complete(...call).catch(error => { thrown = error; throw error; }) } });
     const { engine, rewrites } = engineWith((_input, n) => n === 1 ? rewrite('rewrite-1') : say('I could not finish the letter.'),
       async () => ({ message: { role: 'assistant', content: finish === 'length' ? '{"targets":["b' : null }, finish, incomplete: [] }));
     const store = new HyperBotsStore(null);
@@ -3430,6 +3435,7 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       await runtime.idle();
       // A cut-off answer is asked once more without reasoning (the planning call never had it); a second cut-off ends it.
       expect(rewrites.map(input => input.reasoning)).toEqual(finish === 'length' ? [false, false] : [false]);
+      expect((thrown as { cutOff?: boolean }).cutOff).toBe(finish === 'length' ? true : undefined);
       const [approval] = store.listApprovals();
       expect(approval!.error).toMatch(/^The model endpoint failed during the managed Office rewrite, so no file was published\. /);
       expect(approval!.error).toMatch(message);

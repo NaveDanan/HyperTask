@@ -3284,7 +3284,7 @@ export class HyperBotsRuntime {
             // An answer cut off at its length limit is asked once more, without reasoning, so its room goes to the answer.
             if (sample.finish === 'length') sample = await ask(false);
             // A cut-off or filtered answer cannot be corrected by asking again for different wording.
-            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`);
+            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`, { cutOff: true });
             if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
             // No text is a writing fault: the rewrite asks again with a correction.
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
