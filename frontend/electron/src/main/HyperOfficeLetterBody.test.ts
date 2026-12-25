@@ -1,17 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { hyperOfficeAsksForMessage, hyperOfficeLetterBody, hyperOfficeRepeatsSample } from './HyperOfficeLetterBody';
+import { hyperOfficeAsksForMessage, hyperOfficeLetterBody, hyperOfficeSampleText } from './HyperOfficeLetterBody';
 
 const blocks = (texts: string[]) => texts.map((text, i) => ({ id: 'b' + (i + 1), text, body: true }));
 
-describe('the body of a template letter', () => {
-  it('is every paragraph between the greeting and the closing, on each copy, without blank lines', () => {
-    const copy = ['Ada Moss', 'Dear Ada Moss,', 'Sample paragraph one.', 'PHONE NUMBER', 'Sample paragraph two.', 'Warm regards,', 'Ben Hale'];
-    expect(hyperOfficeLetterBody(blocks([...copy, ...copy]))).toEqual(['b3', 'b5', 'b10', 'b12']);
-    expect(hyperOfficeLetterBody(blocks(['שלום נועה,', 'פסקה לדוגמה.', 'בברכה חמה,']))).toEqual(['b2']);
-    // A sentence with a field in it is body text; a field line is not.
-    expect(hyperOfficeLetterBody(blocks(['Dear NAME,', 'Type the details of your visit to [Company Name] here.', 'PHONE NUMBER', 'Sincerely,']))).toEqual(['b2']);
-    // No closing after the greeting: nothing is taken as the body.
-    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'Some text.']))).toEqual([]);
+describe('the instruction text in the body of a template letter', () => {
+  it('is every instruction paragraph between the greeting and the closing, on each copy, never standing text', () => {
+    const copy = ['Ada Moss', 'Dear Ada Moss,', 'This is where your letter goes: select the text and start typing.', 'PHONE NUMBER',
+      'Thank you for choosing our garden service this spring.', 'To change the fonts, open the Home tab and pick a font pair.', 'Warm regards,', 'Ben Hale'];
+    expect(hyperOfficeLetterBody(blocks([...copy, ...copy]))).toEqual(['b3', 'b6', 'b11', 'b14']);
+    expect(hyperOfficeLetterBody(blocks(['שלום נועה,', 'כאן כותבים את גוף המכתב. בחרו את הטקסט והקלידו.', 'בברכה חמה,']))).toEqual(['b2']);
+    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'This is where the body of your letter goes.', 'Thank you,', 'Ben']))).toEqual(['b2']);
+    // No closing after the greeting: nothing is taken.
+    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'Type your message here.']))).toEqual([]);
+    // "לכבוד" opens the recipient's address block, not the body.
+    expect(hyperOfficeLetterBody(blocks(['לכבוד', 'יוסי לוי', 'הנדון: פגישה', 'תודה על הפגישה אתמול.', 'בכבוד רב,']))).toEqual([]);
+  });
+
+  it('tells the template\'s instruction text from the standing text of a finished letter', () => {
+    expect(hyperOfficeSampleText('Want to change the colors? Open the Design tab and choose a theme.')).toBe(true);
+    expect(hyperOfficeSampleText('Type your message here.')).toBe(true);
+    expect(hyperOfficeSampleText('Lorem ipsum dolor sit amet, consectetur adipiscing elit.')).toBe(true);
+    expect(hyperOfficeSampleText('This is where your letter body goes. To change a detail, select the text and type it in.')).toBe(true);
+    for (const standing of ['We are glad to confirm our partnership for the coming year and look forward to the launch.',
+      'Our new color palette and style guide are attached for your review.', 'Please type your answers on the enclosed form and return it by Friday.',
+      'We invite you to the launch on Thursday.', 'We look forward to working with [Company Name] next year.', 'Deep carpet cleaning', '120 USD',
+      'Thank you for visiting our studio last week; it was a real pleasure to show you around.'])
+      expect(hyperOfficeSampleText(standing)).toBe(false);
   });
 
   it('is asked to carry a message only when the owner asks the letter to say something', () => {
@@ -36,11 +50,5 @@ describe('the body of a template letter', () => {
     // Keeping the wording wins over a message word.
     expect(hyperOfficeAsksForMessage('Fill in my thank-you letter for Mia. Leave the wording unchanged.')).toBe(false);
     expect(hyperOfficeAsksForMessage('Use my thank-you letter for Mia. Do not change the body.')).toBe(false);
-  });
-
-  it('knows a draft that says the sample again in other words', () => {
-    const sample = 'This is where the body of your letter goes. To change any detail, select the text and start typing.';
-    expect(hyperOfficeRepeatsSample(sample, 'This is where your letter body goes. To change a detail, select the text and type.')).toBe(true);
-    expect(hyperOfficeRepeatsSample(sample, 'Thank you for visiting our studio last week; it was a pleasure to show you our new work.')).toBe(false);
   });
 });

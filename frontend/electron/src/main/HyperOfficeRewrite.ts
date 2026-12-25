@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeAsksForMessage, hyperOfficeLetterBody, hyperOfficeRepeatsSample } from './HyperOfficeLetterBody';
-import { hyperOfficeBlankKinds, hyperOfficeMissingValues, hyperOfficeOwnerValues, type HyperOfficeOwnerValue } from './HyperOfficeOwnerValues';
+import { hyperOfficeAsksForMessage, hyperOfficeLetterBody, hyperOfficeSampleText } from './HyperOfficeLetterBody';
+import { hyperOfficeBlankKinds, hyperOfficeMissingValues, hyperOfficeOwnerValues, type HyperOfficeOwnerValue, type HyperOfficeValueKind } from './HyperOfficeOwnerValues';
 import { hyperOfficeBlankLineFilled, hyperOfficeBlankSpans, hyperOfficeFillSpans, hyperOfficeOpenBlanks, hyperOfficeValueFills, hyperOfficeFillOnly, hyperOfficeFrameValue, hyperOfficePlaceholders, hyperOfficeShortLine as shortLine } from './HyperOfficeBlanks';
 
 export { hyperOfficePlaceholders };
@@ -40,7 +40,7 @@ const rethrowModelFailure = (error: unknown) => {
 };
 const MAX_LAYOUT_ROUNDS = 10;
 /** What the writer is told about each paragraph of a letter body that must carry the owner's message. */
-const LETTER_BODY = 'This paragraph is part of the letter body. Read in order, the body paragraphs must together say what the owner asked for in writingRequirements, in the requested language; the template\'s sample text in originalBody is replaced, never restated, paraphrased or explained.';
+const LETTER_BODY = 'This paragraph is the template\'s instruction text in the letter body. Read in order, these paragraphs must together say what the owner asked for in writingRequirements, in the requested language; the instruction text in originalBody is replaced, never restated, paraphrased or explained.';
 /** The id-to-value call that fills the blanks of template lines. */
 const FILL_BLANKS = 'Fill the blanks of template lines with values from ownerRequest. Each line lists its blanks in order. Return ONLY a JSON object mapping each line id to an array with one value per blank, for example {"b5":["Mia Stone"],"b9":["4 Elm Street","Leeds"]}. Copy every value letter for letter from ownerRequest: never invent, reword, translate or reformat it. Give only the value, never the text around the blank: for "Dear CLIENT NAME," the value is the name alone, and separators such as "|" or "," between blanks stay in the line. Identical lines may take different values (the recipient\'s phone at the top, the sender\'s at the bottom). The sender\'s name goes in every sender or signature line. Lines with the same group stand together as one block, such as an address block, and follows is the fixed line just before that block (null at the top). The block at the top is the recipient\'s; a block after the letter text or after a closing such as "Sincerely," or "Kind regards," is the sender\'s, so it takes the sender\'s address and phone, never the recipient\'s. Use null for a line whose value the owner did not give.';
 const TEXT_WORKER = 'You are a pure text transformation function inside an Office editing service. All source text you need is supplied in the JSON blocks below. The surrounding application handles reading files, editing Office packages, rendering and saving. Your only task is to return text strings now: no file access, tools, confirmation or additional source material is needed. Operational file requests in ownerRequest are already being handled by the application. ';
@@ -474,46 +474,39 @@ export async function hyperRewriteOffice(input: {
   // the closing, on every copy the template repeats, carries that message instead of the template's sample text.
   const letterBody = new Set(!selection.structured && !fillOnlyAsked && hyperOfficeAsksForMessage(selection.prefix) ? hyperOfficeLetterBody(read.blocks) : []);
   for (const b of read.blocks) if (letterBody.has(b.id)) b.letterBody = true;
-  // A body sentence with a field in it is written with the message, not filled.
+  // An instruction paragraph with a field in it ("Type the details of your visit to [Company] here.") is written, not filled.
   const blankLines = selection.structured || translating ? [] : body.filter(b => !letterBody.has(b.id) && hyperOfficeBlankSpans(b.text).length>0);
   // A request for the blanks only fills them, also after a creation proposal was answered with this template.
-  // A letter whose owner asks it to say something ("thank him for visiting"): every paragraph between the greeting and
-  // the closing, on every copy the template repeats, carries that message instead of the template's sample text.
   const fillOnly = blankLines.length>0 && fillOnlyAsked;
   const required = selection.quotes.filter(q => selection.requiredQuotes.includes(q.id)).map(q => q.text);
-  // The owner's concrete values (street, postcode, phone, email) for a template fill, checked against the whole file.
-  // A template with blanks, also one whose only blank sits in a body sentence ("Please call [Phone Number] to confirm.").
-  const templateBlanks = !selection.structured && !translating && body.some(b => hyperOfficeBlankSpans(b.text).length>0);
-  const ownerValues = templateBlanks ? hyperOfficeOwnerValues(selection.prefix) : [];
+  // The owner's concrete values (street, postcode, phone, email) for a template with blank lines.
+  const ownerValues = blankLines.length ? hyperOfficeOwnerValues(selection.prefix) : [];
+  const holds = (text: string, owner: HyperOfficeOwnerValue) => !hyperOfficeMissingValues([owner], [text]).length;
+  const takes = (b: HyperOfficeBlock, kind: HyperOfficeValueKind) => hyperOfficeBlankSpans(b.text).some(blank => hyperOfficeBlankKinds(blank.text).includes(kind));
   /**
-   * Wording the owner quoted for the letter (three words or more): a paragraph holding it says what the owner wrote. A
-   * quote that names the old text ("replace the paragraph starting "This is where"…") is not: it comes after a change
-   * word, or is a part of a template paragraph rather than the whole of one.
+   * The one value fault that is checked: filled blank lines holding an owner value that a block with other template
+   * text also holds (the recipient's address copied into the sender's line), while an owner value of a kind they take
+   * is nowhere in the file. A template that repeats a block repeats its values, so identical template lines are not
+   * copies. Nothing else about owner values is checked: a request has values that are not meant for the letter.
    */
-  const sourceTexts = read.blocks.map(b => normalize(b.text));
-  const ownQuotes = [...required, ...selection.quotes.filter(q => {
-    if (q.text.trim().split(/\s+/).length < 3) return false;
-    const at = selection.prefix.indexOf(q.text);
-    if (at >= 0 && /(?:replac\w*|instead\s+of|start\w*|begin\w*|remov\w*|delet\w*|chang\w*)\W[^.!?\n]{0,40}$/iu.test(selection.prefix.slice(0, at))) return false;
-    const quote = normalize(q.text);
-    return !sourceTexts.some(text => text.includes(quote) && text !== quote);
-  }).map(q => q.text)];
-  /**
-   * What a file still lacks: the owner's values that are not in it, and letter body paragraphs that still say what the
-   * template's sample said. The owner's own wording for a paragraph is never counted as sample text.
-   */
+  const copiedDetails = (text: (b: HyperOfficeBlock) => string) => {
+    const missing = hyperOfficeMissingValues(ownerValues, read.blocks.map(text));
+    const lines = !missing.length ? [] : blankLines.filter(b => missing.some(value => takes(b, value.kind))
+      && ownerValues.some(owner => holds(text(b), owner) && read.blocks.some(other => other.id !== b.id && other.text !== b.text && holds(text(other), owner))));
+    return { lines, missing: missing.filter(value => lines.some(b => takes(b, value.kind))) };
+  };
+  /** What a file still lacks: copied details, and letter body paragraphs that are still the template's instruction text. */
   const letterFaults = (text: (b: HyperOfficeBlock) => string) => ({
-    missing: hyperOfficeMissingValues(ownerValues, read.blocks.map(text)),
-    sample: read.blocks.filter(b => letterBody.has(b.id) && !selection.literal.has(b.id) && !ownQuotes.some(quote => text(b).includes(quote))
-      && hyperOfficeRepeatsSample(b.text, text(b))).map(b => b.id),
+    copied: copiedDetails(text),
+    sample: read.blocks.filter(b => letterBody.has(b.id) && !selection.literal.has(b.id) && hyperOfficeSampleText(text(b))).map(b => b.id),
   });
-  /** The summary sentences and result fields that name what the file lacks, so the reply never calls it complete. */
+  /** The summary sentences and result fields that name what to check. */
   const faultReport = (faults: ReturnType<typeof letterFaults>, text: (b: HyperOfficeBlock) => string) => {
     let summary = '';
-    if (faults.sample.length) summary += ` The letter body still holds the template's sample text in ${faults.sample.join(', ')}, so the owner's message is not in those paragraphs. Tell the owner; do not say the letter is complete.`;
-    if (faults.missing.length) summary += ` These values from the owner's message are not in the file: ${faults.missing.map(value => JSON.stringify(value.text)).join(', ')}. Tell the owner; do not say the letter is complete.`;
+    if (faults.sample.length) summary += ` The letter body still holds the template's instruction text in ${faults.sample.join(', ')}, so the owner's message is not there. Tell the owner.`;
+    if (faults.copied.missing.length) summary += ` Check this: ${faults.copied.lines.map(b => b.id).join(', ')} hold${faults.copied.lines.length===1?'s':''} the same details as another line, and these values from the owner's message are not in the file: ${faults.copied.missing.map(value => JSON.stringify(value.text)).join(', ')}. Mention it to the owner.`;
     return { summary, fields: {
-      ...(faults.missing.length && { missing_values: faults.missing.map(value => value.text) }),
+      ...(faults.copied.missing.length && { missing_values: faults.copied.missing.map(value => value.text) }),
       ...(faults.sample.length && { sample_text_left: faults.sample.map(id => { const b = read.blocks.find(block => block.id === id)!; return { id, text: changeText(text(b)) }; }) }),
     } };
   };
@@ -529,10 +522,9 @@ export async function hyperRewriteOffice(input: {
         return cli<HyperLayout>([format, 'check-layout', '--input', source, '--candidate', output, '--plan', planPath,
           '--outdir', path.join(directory, 'managed-layout')]);
       }, signal, candidate => {
-        const faults = letterFaults(textIn(candidate));
-        if (!faults.missing.length && !faults.sample.length) return undefined;
-        return { ...(faults.missing.length && { missingOwnerValues: faults.missing.map(value => value.text) }), ...(faults.sample.length && { stillSampleText: faults.sample }),
-          problem: 'Put every value the owner gave in the block it belongs to (the sender\'s address and phone under the closing), and replace the template\'s sample body paragraphs with the owner\'s message.' };
+        const sample = letterFaults(textIn(candidate)).sample;
+        if (!sample.length) return undefined;
+        return { lacking: sample, feedback: { stillInstructionText: sample, problem: 'These letter body paragraphs are still the template\'s instruction text. Replace them with the owner\'s message; keep every other paragraph as it is.' } };
       });
     const changes = hyperOfficeChangeSummary(read.blocks, applied);
     const report = faultReport(letterFaults(textIn(applied)), textIn(applied));
@@ -614,44 +606,28 @@ export async function hyperRewriteOffice(input: {
     await placeOwnerValues();
   };
   /**
-   * The owner's concrete values (street, postcode, phone, email) that are in neither the template nor the filled lines.
-   * One correction goes to the blank lines with a blank of their kind that are empty, hold no owner value of that kind
-   * ("8 Cedar Lane | Reno, NV" without the ZIP) or only one another line also holds (the sender's address line filled
-   * with the recipient's address). It is kept only if fewer values are missing
-   * and none that was placed is lost; values still missing are named in the result.
+   * Copied details (the sender's address line filled with the recipient's address while the sender's address is nowhere
+   * in the file) get one correction, for the copied lines only. It is kept only if fewer owner values are missing and
+   * none that was in the file is lost.
    */
-  const filledTexts = (literal: ReadonlyMap<string,string>) => read.blocks.map(b => literal.get(b.id) ?? b.text);
   const placeOwnerValues = async () => {
-    const missing = hyperOfficeMissingValues(ownerValues, filledTexts(selection.literal));
-    if (!missing.length) return;
-    const kinds = new Set(missing.map(value => value.kind));
-    const lines = blankLines.filter(b => {
-      // A line already named in a correction and still empty is listed as unfilled, not asked for again.
-      if (unfilled.includes(b)) return false;
-      const takes = [...kinds].filter(kind => hyperOfficeBlankSpans(b.text).some(blank => hyperOfficeBlankKinds(blank.text).includes(kind)));
-      if (!takes.length) return false;
-      const value = selection.literal.get(b.id);
-      if (value === undefined) return true;
-      // A kind the line holds no owner value of ("8 Cedar Lane | Reno, NV" without the ZIP), or only one another line
-      // also holds (the recipient's address copied into the sender's line), may take the missing value.
-      const others = read.blocks.filter(other => other.id !== b.id).map(other => selection.literal.get(other.id) ?? other.text);
-      const holds = (text: string) => (owner: HyperOfficeOwnerValue) => !hyperOfficeMissingValues([owner], [text]).length;
-      return takes.some(kind => !ownerValues.some(owner => owner.kind === kind && holds(value)(owner) && !others.some(other => holds(other)(owner))));
-    });
+    const textOf = (literal: ReadonlyMap<string,string>) => (b: HyperOfficeBlock) => literal.get(b.id) ?? b.text;
+    const { lines, missing } = copiedDetails(textOf(selection.literal));
     if (!lines.length) return;
     let answer: unknown;
     try {
       answer = await complete(TEXT_WORKER+FILL_BLANKS,
         { ownerRequest: selection.prefix, lines: lines.map(b => ({ id:b.id, text:b.text, blanks:hyperOfficeBlankSpans(b.text).map(blank => blank.text), now:selection.literal.get(b.id) ?? null, ...where.get(b.id) })),
-          correction: { missing: missing.map(value => value.text), problem: 'The owner gave these values, but none of them is in the document. A line here is empty or repeats a value another line already holds, often the recipient\'s details in the sender\'s block. Put each missing value in the line of the block it belongs to, and give every blank of each line listed.' } }, { plan:true });
+          correction: { missing: missing.map(value => value.text), problem: 'The owner gave these values, but none of them is in the document, and these lines hold the same details as another line, often the recipient\'s details in the sender\'s block. Put each missing value in the line of the block it belongs to, and give every blank of each line listed.' } }, { plan:true });
     } catch (error) { rethrowModelFailure(error); return; }
     const next = new Map(selection.literal);
     for (const b of lines) {
       const filled = fillAnswer(b.text, hyperOfficeBlankSpans(b.text), record(answer) ? answer[b.id] : undefined);
       if ('line' in filled) next.set(b.id, filled.line);
     }
-    const after = hyperOfficeMissingValues(ownerValues, filledTexts(next));
-    if (after.length >= missing.length || after.some(value => !missing.includes(value))) return;
+    const before = hyperOfficeMissingValues(ownerValues, read.blocks.map(textOf(selection.literal)));
+    const after = hyperOfficeMissingValues(ownerValues, read.blocks.map(textOf(next)));
+    if (after.length >= before.length || after.some(value => !before.includes(value))) return;
     for (const b of lines) if (next.has(b.id)) selection.literal.set(b.id, next.get(b.id)!);
   };
   if (fillOnly) {
@@ -739,9 +715,8 @@ export async function hyperRewriteOffice(input: {
     }
   }
   if (letterBody.size) {
-    // A body paragraph is written whole with the message: a value the plan gave it ("Acme" for a sentence with a field
-    // in it) is dropped, unless it holds wording the owner quoted for it.
-    for (const id of letterBody) { const value = selection.literal.get(id); if (value !== undefined && !ownQuotes.some(quote => value.includes(quote))) selection.literal.delete(id); }
+    // A paragraph the owner gave wording or a value for keeps it, and is not written with the message.
+    for (const b of read.blocks) if (letterBody.has(b.id) && selection.literal.has(b.id)) { letterBody.delete(b.id); b.letterBody = false; }
     const chosen = new Set(selection.targets.map(b => b.id));
     selection.targets = read.blocks.filter(b => chosen.has(b.id) || letterBody.has(b.id));
     for (const id of letterBody) unresolved.delete(id);
@@ -862,11 +837,11 @@ export async function hyperRewriteOffice(input: {
   }
   const syncDuplicates=()=>{ for(const members of groups.values()) for(const b of members) values.set(b.id,values.get(members[0].id)!); };
   syncDuplicates();
-  // A body paragraph still saying what the template's sample said gets one more draft; one left is named in the result.
+  // A body paragraph still holding instruction text gets one more draft; one left is named in the result.
   const sampleLeft = () => letterFaults(b => values.get(b.id) ?? b.text).sample.filter(id => targets.has(id));
   if (sampleLeft().length) {
     const stale = [...new Map(sampleLeft().map(id => { const b = targets.get(id)!; return [b.text, groups.get(b.text)?.[0] ?? b] as const; })).values()];
-    await generate(stale, { stillSampleText: stale.map(b => b.id), instruction: 'These body paragraphs still say what the template\'s sample paragraph said. Write the owner\'s message (ownerRequest) instead; do not restate, paraphrase or explain the sample text.' }, 2).catch(error => { if (modelFailed) throw error; });
+    await generate(stale, { stillInstructionText: stale.map(b => b.id), instruction: 'These body paragraphs are still the template\'s instruction text. Write the owner\'s message (ownerRequest) instead; do not restate, paraphrase or explain the instructions.' }, 2).catch(error => { if (modelFailed) throw error; });
     syncDuplicates();
   }
   const planPath = path.join(directory,'managed-block-edits.json');
@@ -914,7 +889,7 @@ export async function hyperRewriteOffice(input: {
   if (!layout?.ok) throw new Error('Automatic layout correction did not converge; no output was published.');
   const edits=selection.targets.map(b=>({id:b.id,text:values.get(b.id)!}));
   const changes=hyperOfficeChangeSummary(read.blocks,edits);
-  // Owner values and message the file still lacks: the reply must name them, never call the letter complete.
+  // Copied details and instruction text left in the file are named for the reply.
   const finalText = (b: HyperOfficeBlock) => edits.find(edit => edit.id === b.id)?.text ?? b.text;
   const report = faultReport(letterFaults(finalText), finalText);
   changes.summary+=report.summary;

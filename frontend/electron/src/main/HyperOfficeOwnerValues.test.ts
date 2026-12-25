@@ -62,6 +62,24 @@ describe('the concrete values an owner gives for a template fill', () => {
     expect(hyperOfficeOwnerValues('Just fill the blanks. Sign as Ben Hale, Reno, NV. ZIP code 89501.')).toEqual([{ kind: 'postal', text: '89501' }]);
   });
 
+  it('skips a value the owner leaves out, an order number and the address the file is sent to', () => {
+    expect(hyperOfficeOwnerValues('Just fill both phone lines with 775-555-0177. Leave out my personal number 775-555-0199.')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('Just fill in the name for order 12345678: Mia Stone. Email the result to ben@example.test.')).toEqual([]);
+    expect(hyperOfficeOwnerValues('My mobile is 0501234567.')).toEqual([{ kind: 'phone', text: '0501234567' }]);
+  });
+
+  it('matches a street suffix by its short form and a postcode without its space', () => {
+    expect(hyperOfficeMissingValues([{ kind: 'street', text: '8 Cedar Lane' }], ['8 Cedar Ln.'])).toEqual([]);
+    expect(hyperOfficeMissingValues([{ kind: 'street', text: '8 Cedar Lane' }], ['18 Cedar Ln.'])).toHaveLength(1);
+    expect(hyperOfficeMissingValues([{ kind: 'postal', text: 'LS1 4AP' }], ['Leeds LS14AP'])).toEqual([]);
+  });
+
+  it('skips a year read as a house number, a call-back number and a number with no phone shape or cue', () => {
+    expect(hyperOfficeOwnerValues('Thank her for sponsoring our 2026 Food Drive.')).toEqual([]);
+    expect(hyperOfficeOwnerValues('Sign as Ben Hale, phone 775-555-0177. If anything is unclear, call me on 617-555-0199.')).toEqual([{ kind: 'phone', text: '775-555-0177' }]);
+    expect(hyperOfficeOwnerValues('For your reference this is order 4500123456, ID number 123456789, about 2500000 dollars.')).toEqual([]);
+  });
+
   it('matches an email whole', () => {
     expect(hyperOfficeMissingValues([{ kind: 'email', text: 'mia+sales@example.test' }], ['mia.sales@example.test'])).toHaveLength(1);
     expect(hyperOfficeMissingValues([{ kind: 'email', text: 'mia+sales@example.test' }], ['Email: MIA+SALES@example.test'])).toEqual([]);
