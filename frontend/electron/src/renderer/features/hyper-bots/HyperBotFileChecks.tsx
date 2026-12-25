@@ -21,10 +21,13 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
     }
     if (row.code === 'not_edited') return tr('hyperBots.fileCheck.notEdited');
     const namedArgs = { line: row.block || '?', text: row.text ?? '' };
+    if (row.code === 'frame_changed') return tr('hyperBots.fileCheck.frameChanged', { namedArgs: { ...namedArgs, value: row.value ?? '' } });
     const key = row.code === 'untranslated' ? 'untranslated' : row.code === 'placeholder' ? 'placeholder' : 'problem';
     return tr(`hyperBots.fileCheck.${key}`, { namedArgs });
   };
   // Translated lines in frames keep left-to-right paragraph direction, so Word keeps the frames in place.
+  // A Word file built anew while an attached one has a logo or layout it lacks: said under the reply, never instead of it.
+  const newDocument = (check: HyperBotsFileCheck) => tr('hyperBots.fileCheck.newDocument', { namedArgs: { name: check.name, source: check.newFrom ?? '' } });
   const framedLeft = (check: HyperBotsFileCheck) => tr('hyperBots.fileCheck.framedLeft', { namedArgs: { name: check.name, count: check.framedLeft ?? 0 } });
   if (faulty.length) {
     return <div className="hb-file-checks is-fault" role="note">
@@ -41,10 +44,11 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
       {checks.filter(check => !check.faults.length && check.unchecked).map(check =>
         <p key={'unchecked' + check.digest + check.name} dir="auto">{tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })}</p>)}
       {checks.filter(check => check.framedLeft).map(check => <p key={'framed' + check.digest + check.name} dir="auto">{framedLeft(check)}</p>)}
+      {checks.filter(check => check.newFrom).map(check => <p key={'new' + check.digest + check.name} dir="auto">{newDocument(check)}</p>)}
     </div>;
   }
-  const lines = checks.flatMap(check => check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]
+  const lines = checks.flatMap(check => [...check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]
     : [...check.designSource ? [tr('hyperBots.fileCheck.designKept', { namedArgs: { name: check.name, source: check.designSource } })] : [],
-      ...check.framedLeft ? [framedLeft(check)] : []]);
+      ...check.framedLeft ? [framedLeft(check)] : []], ...check.newFrom ? [newDocument(check)] : []]);
   return lines.length ? <div className="hb-file-checks" role="note">{lines.map((line, index) => <p key={index} dir="auto">{line}</p>)}</div> : null;
 }

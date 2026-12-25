@@ -97,8 +97,14 @@ function faultText(fault: HyperBotsFileCheck['faults'][number], check: HyperBots
   }
   if (fault.code === 'not_edited') return 'No changed copy of this attached file was made, so nothing in it was translated or changed.';
   if (fault.code === 'untranslated') return `Not translated: line ${fault.block ?? '?'} "${fault.text ?? ''}".`;
+  if (fault.code === 'frame_changed') return `Line ${fault.block || '?'} changed the original's fixed text "${fault.value ?? ''}"${fault.text ? `: "${fault.text}"` : ''}.`;
   if (fault.code === 'placeholder') return `Line ${fault.block || '?'} is still an unfilled template blank${fault.text ? ` "${fault.text}"` : ''}.`;
   return `A problem on line ${fault.block || '?'}${fault.text ? ` "${fault.text}"` : ''}.`;
+}
+
+/** The line under a reply for a Word file built anew while an attached Word file has a logo or layout it lacks (English). */
+export function hyperBotNewDocumentText(check: HyperBotsFileCheck): string {
+  return `${check.name} is a new document. ${check.newFrom ?? 'The attached file'} itself was not changed, and the new file does not carry its logo or layout.`;
 }
 
 /** The notice for translated lines in frames that kept left-to-right paragraph direction (English). */
@@ -122,5 +128,6 @@ export function hyperBotFileCheckText(checks: readonly HyperBotsFileCheck[]): st
   }
   for (const check of checks.filter(row => !row.faults.length && row.unchecked)) lines.push('', `HyperTask could not check ${check.name}. Check it before you use it.`);
   for (const check of checks.filter(row => row.framedLeft)) lines.push('', hyperBotFramedLeftText(check));
+  for (const check of checks.filter(row => row.newFrom)) lines.push('', hyperBotNewDocumentText(check));
   return lines.join('\n');
 }

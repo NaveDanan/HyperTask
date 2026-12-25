@@ -2,9 +2,10 @@
  * What the owner asked for an attached Word file, read from their own words (English and Hebrew), without a model.
  *
  * A new document never has the attached file's pictures, frames, headers, footers, colours or styles. So when the owner
- * asks to keep the design, or to translate or change the attached file without asking for a new, separate document,
- * the file must be edited in place (bot_artifact_edit), and HyperBotsRuntime refuses a call that would build a new one.
- * The phrase test is a heuristic: it errs toward editing, and an explicit "new document" request always creates one.
+ * unmistakably asks for the attached file itself, to keep its design or to translate it, the file must be edited in
+ * place (bot_artifact_edit), and HyperBotsRuntime refuses a call that would build a new one. The phrase test is a
+ * heuristic that errs toward allowing: a misread request is not refused, and HyperTask still says under the reply when a
+ * new document does not carry an attached file's logo or layout (HyperBotsRuntime newDocumentNotes).
  */
 
 export type HyperBotWordLanguage = 'he' | 'en';
@@ -18,13 +19,17 @@ export interface HyperBotWordIntent {
   change: boolean;
   /** A new, separate document, from scratch or with a new design. */
   newDocument: boolean;
-  /** The attached file must be edited in place: a newly built document cannot be the answer. */
+  /**
+   * The owner unmistakably asked for the attached file itself, to keep its design or to translate it, and not for a
+   * different kind of document made from it: a newly built document cannot be the answer. A change alone (fix, update,
+   * fill) does not set it.
+   */
   editInPlace: boolean;
 }
 
 // "Into a formal Hebrew": up to two words between, never a language or "from" ("into Hebrew from English" is into Hebrew).
-const INTO_HEBREW = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from)\b)[a-z]+\s+){0,2}?hebrew\b|\bhebrew\s+(?:version|translation|copy)\b|לעברית/i;
-const INTO_ENGLISH = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from)\b)[a-z]+\s+){0,2}?english\b|\benglish\s+(?:version|translation|copy)\b|לאנגלית/i;
+const INTO_HEBREW = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from)\b)[a-z]+\s+){0,2}?hebrew\b|\bhebrew\s+(?:version|translation|copy)\b|לעברית|(?:גרסה|גירסה|תרגום|עותק)\s+בעברית/i;
+const INTO_ENGLISH = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from)\b)[a-z]+\s+){0,2}?english\b|\benglish\s+(?:version|translation|copy)\b|לאנגלית|(?:גרסה|גירסה|תרגום|עותק)\s+באנגלית/i;
 const IN_HEBREW = /\bin\s+hebrew\b|בעברית/i;
 const IN_ENGLISH = /\bin\s+english\b|באנגלית/i;
 // "I need this letter in Hebrew", "Can you make this letter Hebrew?", "make it Hebrew", "המכתב הזה בעברית": the file
@@ -37,6 +42,30 @@ const fileIn = (language: string, hebrew: string) => new RegExp(
 const FILE_IN_HEBREW = fileIn('hebrew', 'עברית');
 const FILE_IN_ENGLISH = fileIn('english', 'אנגלית');
 const TRANSLATE = /\btranslat\w*|(?:^|[\s"'(])[ולש]?(?:תרגמ|תרגם|לתרגם|תרגום|תתרגמ)/i;
+// The file itself as the object: "it", "this", or "the whole attached English Word letter" (no "of" between, so "the
+// main points of the letter" is not the letter).
+const FILE_OBJECT = String.raw`(?:it\b|(?:this|that)\b(?=\s+(?:in|into|to)\b|\s*[.,;:!?]|\s*$)|(?:the|this|that|my|our|your)\s+(?:(?!(?:of|from|in|into|to|for|about|on|with)\b)[\w'’-]+\s+){0,4}?${FILE_NOUN}\b)`;
+/**
+ * A translation of the attached file itself: "Translate this letter", "Turn the attached letter into Hebrew", "a Hebrew
+ * version of the letter", "תרגם את המכתב". It stays a request for the file whatever else the request asks for beside it
+ * ("and a short note on what you changed", "including the table").
+ */
+const FILE_TRANSLATE = [
+  new RegExp(String.raw`\btranslat\w*\s+(?:all\s+of\s+)?${FILE_OBJECT}`, 'i'),
+  new RegExp(String.raw`\b(?:turn|convert|put|make|render|change|switch|get|have)\s+${FILE_OBJECT}\s+(?:in|into|to)\s+(?:a\s+|an\s+)?(?:[a-z]+\s+){0,2}?(?:hebrew|english)\b`, 'i'),
+  /\b(?:hebrew|english)\s+(?:version|translation|copy)\s+of\s+(?:the|this|that|my|our|your|it)\b/i,
+  /(?:תרגם|תרגמי|תתרגם|תתרגמי|לתרגם|תרגמו)\s+(?:לי\s+)?(?:(?:את\s+)?(?:כל\s+)?(?:ה)(?:מכתב|מסמך|קובץ|טקסט|טופס|חוזה)|אותו|אותה)/,
+  /(?:גרסה|גירסה|תרגום|עותק)\s+(?:ב|ל)(?:עברית|אנגלית)\s+של\s+(?:ה)(?:מכתב|מסמך|קובץ)/,
+];
+/**
+ * A part the owner keeps in its language ("Leave the rest of the letter in English", "keeping the names in English",
+ * "שמור את שאר הטקסט באנגלית"): it names no translation, so it is taken out before the target language is read.
+ */
+const LEAVE_IN_LANGUAGE = /\b(?:leave|leaving|keep|keeping|let)\s+(?:all\s+(?:of\s+)?)?(?:the\s+rest|everything\s+else|all\s+else|the\s+(?:other|remaining)\s+[\w-]+|(?:the|its|their)\s+[\w-]+(?:\s+[\w-]+)?|[\w.-]+\.docx|it|them)\b(?:(?!translat|turn\b|convert)[^.;!?\n]){0,60}?\b(?:in|as)\s+(?:english|hebrew)\b|(?:השאר|השאירי|תשאיר|תשאירי|להשאיר|שמור|שמרי|תשמור|תשמרי|לשמור)\s+(?:את\s+)?(?:(?!תרגמ|תרגם|הפוך|תהפוך)[^.;!?\n]){0,40}?(?:ב|כ)(?:אנגלית|עברית)/gi;
+/** The name the owner gives the result ("call it Yael.docx", "save it as Yael.docx", "בשם yael.docx"): not another file. */
+const OUTPUT_NAME = /\b(?:call(?:ed)?(?:\s+(?:it|the\s+file|the\s+copy))?|name(?:d)?(?:\s+(?:it|the\s+file|the\s+copy))?|titled|save(?:d)?\s+(?:it\s+|this\s+|the\s+[\w-]+\s+)?as)\s+["'“”‘’]?[\p{L}\p{N}_ .-]*?\.docx\b|בשם\s+["'“”]?[\p{L}\p{N}_ .-]*?\.docx\b/giu;
+/** "This letter", "המכתב הזה": the request points at the attached file, not at another one it names. */
+const THIS_FILE = /\b(?:this|that)\s+(?:[\w-]+\s+){0,2}?(?:letter|document|doc|file|form|contract|template)\b|(?:המכתב|המסמך|הקובץ|הטופס)\s+(?:הזה|הזאת|שלי)/i;
 
 const KEEP_DESIGN = [
   // "Keep the design", and "preserving the text, logo, borders and formatting".
@@ -75,14 +104,14 @@ const CHANGE = [
  * contract into a checklist", "סכם את המכתב המצורף"). Such a request never edits the attached file, even when it asks
  * for "the same style".
  */
-const OUTPUT_NOUN = String.raw`(?:summary|summaries|abstract|digest|memo|memorandum|table|checklist|list|minutes|reply|response|answer|report|invoice|quote|quotation|cover\s+(?:note|letter|page)|note|notes|e-?mail|message|outline|agenda|presentation|slides?|deck|spreadsheet|briefing|overview|faq|timeline|schedule)`;
-const HEBREW_OUTPUT = String.raw`(?:סיכום|תקציר|מזכר|טבלה|טבלת|רשימה|רשימת|צ'קליסט|תשובה|מענה|דוח|דו"ח|פרוטוקול|חשבונית|הצעת\s+מחיר|מייל|הודעה|מצגת|סקירה)`;
+const OUTPUT_NOUN = String.raw`(?:summary|summaries|abstract|digest|memo|memorandum|table|checklist|list|minutes|reply|response|answer|report|invoice|quote|quotation|cover\s+(?:note|letter|page)|note|notes|e-?mail|message|outline|agenda|presentation|slides?|deck|spreadsheet|briefing|overview|faq|timeline|schedule|explanation|analysis|opinion|comments|critique|assessment|evaluation)`;
+const HEBREW_OUTPUT = String.raw`(?:סיכום|תקציר|מזכר|טבלה|טבלת|רשימה|רשימת|צ'קליסט|תשובה|מענה|דוח|דו"ח|פרוטוקול|חשבונית|הצעת\s+מחיר|מייל|הודעה|מצגת|סקירה|הסבר|ניתוח|חוות\s+דעת|הערות)`;
 const NEW_OUTPUT = [
   new RegExp(String.raw`\b(?:write|create|make|prepare|draft|compose|produce|generate|build|draw\s+up|put\s+together|give\s+me|send\s+me|turn|convert)\b[^.?!\n]{0,60}?\b${OUTPUT_NOUN}\b`, 'i'),
   new RegExp(String.raw`\b(?:in|into|as)\s+(?:a|an)\s+(?:[\w'’-]+\s+){0,3}?(?:word\s+)?${OUTPUT_NOUN}\b`, 'i'),
-  /\b(?:summari[sz]e|summari[sz]ing|recap|tabulate|list(?:ing)?\s+(?:the|all|every|each)|(?:main|key)\s+points)\b/i,
+  /\b(?:summari[sz]e|summari[sz]ing|recap|tabulate|list(?:ing)?\s+(?:the|all|every|each)|(?:main|key)\s+points|explain|explaining|analy[sz]e|analy[sz]ing|describe|describing|critique|assess|evaluate|comment\s+on)\b/i,
   new RegExp(String.raw`(?:כתוב|כתבי|תכתוב|תכתבי|לכתוב|צור|צרי|תיצור|ליצור|הכן|הכיני|תכין|תכיני|להכין|נסח|נסחי|תנסח|לנסח|הפק|תפיק|בנה|תבנה)[^.?!\n]{0,40}${HEBREW_OUTPUT}`),
-  /(?:^|\s)(?:סכם|סכמי|תסכם|תסכמי|לסכם|סכמו)(?=\s)/,
+  /(?:^|\s)(?:סכם|סכמי|תסכם|תסכמי|לסכם|סכמו|הסבר|הסבירי|תסביר|תסבירי|להסביר|נתח|נתחי|תנתח|תנתחי|לנתח)(?=\s)/,
 ];
 
 const NEW_DOCUMENT = [
@@ -110,6 +139,10 @@ const NEGATED = new RegExp(String.raw`(?:\b(?:do\s+not|does\s+not|don['’]?t|do
 const KEEP_DESIGN_NEGATED = new Set([KEEP_DESIGN[2], KEEP_DESIGN[8]]);
 /** NEW_DOCUMENT patterns that are themselves negations ("don't keep the design"). */
 const NEW_DOCUMENT_NEGATED = new Set([NEW_DOCUMENT[2]]);
+/** "A new design", "a different, cleaner layout": a new look, which NEW_DOCUMENT[0] matches beside new files. */
+const NEW_LOOK = /\b(?:brand[-\s]new|new|fresh|different)\b(?:[\s,]+(?:and\s+)?[\w-]+){0,3}?\s+(?:design|layout|look)\b/i;
+/** NEW_DOCUMENT patterns that name a new or separate file (which may be another deliverable), not a new look. */
+const NEW_FILE = new Set([NEW_DOCUMENT[0], NEW_DOCUMENT[3]]);
 
 const SAVE_AS_NEW = /\b(?:save|saved|saving|store|export|return|give\s+(?:it\s+)?(?:back|to\s+me))\b(?:\s+(?:it|this|that|them|the\s+[\w-]+(?:\s+[\w-]+)?))?\s+(?:as|in|into|to)\s+(?:a\s+|an\s+)?(?:new|separate)\s+(?:word\s+)?(?:file|document|copy|doc|docx)\b|(?:שמור|שמרי|לשמור)\s+(?:את\s+זה\s+|אותו\s+)?(?:כ|ב)(?:קובץ|מסמך)\s+(?:חדש|נפרד)/gi;
 
@@ -125,12 +158,14 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   // a plain word: with "letter.docx" attached, "Write a new letter" asks for a new letter, not about the file.
   const stems = names.map(name => name.normalize('NFC').replace(/\.[a-z0-9]+$/i, '')).filter(stem => stem.length >= 3 && /[\p{N}_.\-\s]|\p{Ll}\p{Lu}/u.test(stem));
   for (const name of [...names, ...stems].sort((a, b) => b.length - a.length)) text = text.replace(fileNamePattern(name), 'the attached file הקובץ המצורף');
-  const translating = TRANSLATE.test(text);
-  const intoHebrew = INTO_HEBREW.test(text) || FILE_IN_HEBREW.test(text), intoEnglish = INTO_ENGLISH.test(text) || FILE_IN_ENGLISH.test(text);
+  // A part kept in its language ("Leave the rest of the letter in English") names no translation.
+  const told = text.replace(LEAVE_IN_LANGUAGE, ' ');
+  const translating = TRANSLATE.test(told);
+  const intoHebrew = INTO_HEBREW.test(told) || FILE_IN_HEBREW.test(told), intoEnglish = INTO_ENGLISH.test(told) || FILE_IN_ENGLISH.test(told);
   let translate: HyperBotWordLanguage | undefined;
   // "Turn this English letter into Hebrew": the target follows "into", "to" or ל. "In Hebrew" names it only beside "translate".
   if (intoHebrew !== intoEnglish) translate = intoHebrew ? 'he' : 'en';
-  else if (translating && IN_HEBREW.test(text) !== IN_ENGLISH.test(text)) translate = IN_HEBREW.test(text) ? 'he' : 'en';
+  else if (translating && IN_HEBREW.test(told) !== IN_ENGLISH.test(told)) translate = IN_HEBREW.test(told) ? 'he' : 'en';
   const affirmed = text.replace(NEGATED, ' ');
   const keepDesign = KEEP_DESIGN.some(pattern => pattern.test(KEEP_DESIGN_NEGATED.has(pattern) ? text : affirmed));
   // A translation whose language is unclear still changes the attached file.
@@ -138,13 +173,26 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   // A summary, reply, memo or other kind of document made from the attached file is a new document.
   const newOutput = NEW_OUTPUT.some(pattern => pattern.test(affirmed));
   // "Save it as a new file" names where the result goes, not a request to build a new document.
-  const newDocument = newOutput || NEW_DOCUMENT.some(pattern => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' ')));
+  const asksNew = (pattern: RegExp) => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' '));
+  const separate = NEW_DOCUMENT.some(asksNew);
+  // "From scratch", "don't keep the design", "a new design": the owner gave up the file's look, whatever else they ask.
+  const newLook = NEW_DOCUMENT.some(pattern => !NEW_FILE.has(pattern) && asksNew(pattern)) || NEW_LOOK.test(affirmed);
+  const newDocument = newOutput || separate;
   // A request that names another Word file and never the attached one ("Update the address in newsletter.docx") is
-  // about that file: the attached one is not to be edited. "Make a copy of the attached file named Maya.docx" is not.
-  const otherFile = !/\b(?:attached|enclosed|uploaded)\b|המצורף|המצורפת|שצירפתי/.test(text) && /[\p{L}\p{N}_-]\.docx\b/iu.test(text);
-  // A different kind of document never edits the attached file. Otherwise keeping the design always means editing (no
-  // new document has the original's design), and an explicit new, separate document wins over a translation or change.
-  const editInPlace = !newOutput && !otherFile && (keepDesign || ((Boolean(translate) || change) && !newDocument));
+  // about that file. Not when the name is the one the owner gives the result ("call it Yael.docx"), nor when the request
+  // says "this letter" or "the attached file" ("Make a copy of the attached file named Maya.docx").
+  const otherFile = !/\b(?:attached|enclosed|uploaded)\b|המצורף|המצורפת|שצירפתי/.test(text) && !THIS_FILE.test(text)
+    && /[\p{L}\p{N}_-]\.docx\b/iu.test(text.replace(OUTPUT_NAME, ' '));
+  // A translation of the file itself stays one whatever else is asked beside it ("and list the changes you made").
+  const fileTranslate = Boolean(translate) && FILE_TRANSLATE.some(pattern => pattern.test(affirmed));
+  // Another kind of document made from the attached file ("Write a reply to the attached letter. Keep it in the same
+  // style.") never edits it. Otherwise keeping the design means editing it (no new document has the original's design),
+  // and so does a translation, unless the owner asked for a new, separate document. A change alone does not count: a
+  // misread one is not refused, and HyperTask says under the reply when a new document lacks the attached file's design.
+  const making = newOutput && !fileTranslate;
+  // Beside a translation of the file itself and another deliverable, "separate" is that deliverable's ("and give me a
+  // separate note about your edits"): the translation still edits the file (into a new copy, keeping its design).
+  const editInPlace = !otherFile && !making && (keepDesign || (Boolean(translate) && (!separate || (fileTranslate && newOutput && !newLook))));
   return { ...(translate && { translate }), keepDesign, change, newDocument, editInPlace };
 }
 
@@ -309,7 +357,7 @@ export function hyperBotLinePage(lines: readonly HyperBotOfficeLine[], offset = 
  * A request that changes only what it names and leaves the rest as it is ("Leave the rest of the letter in English",
  * "change only the date", "השאר את השאר כמו שהוא"): the template blanks it did not name are not faults of the file.
  */
-export const HYPER_BOT_LEAVE_THE_REST = /\b(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?the\s+rest\b|\b(?:leave|keep)\s+(?:everything|all)\s+else\b|\bonly\s+(?:change|replace|update|fill|edit)\b|\b(?:change|replace|update|fill|edit)\s+only\b|\bnothing\s+else\b|(?:השאר|השאירי|תשאיר|תשאירי)\s+את\s+(?:כל\s+)?(?:השאר|היתר)|(?:שנה|החלף|עדכן|מלא|תשנה|תחליף|תעדכן|תמלא)\s+רק\b/i;
+export const HYPER_BOT_LEAVE_THE_REST = /\b(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?the\s+rest\b|\b(?:leave|keep)\s+(?:everything|all)\s+else\b|\bonly\s+(?:change|replace|update|fill|edit)\b|\b(?:change|replace|update|fill|edit)\s+only\b|\bnothing\s+else\b|(?:השאר|השאירי|תשאיר|תשאירי|שמור|שמרי|תשמור|תשמרי)\s+את\s+(?:כל\s+)?(?:השאר|היתר|שאר|יתר)(?=\s|$|[.,;:!?])|(?:שנה|החלף|עדכן|מלא|תשנה|תחליף|תעדכן|תמלא)\s+רק(?=\s|$|[.,;:!?])/i;
 
 /** A placeholder text copied from a refusal's nextCall ("<Hebrew text of line b4>") instead of the line's new text. */
 export const HYPER_BOT_EDIT_PLACEHOLDER = /^\s*<\s*(?:[\p{L}]+\s+)?(?:new\s+)?text\s+of\s+line\s+[\w-]+\s*>\s*$/iu;
