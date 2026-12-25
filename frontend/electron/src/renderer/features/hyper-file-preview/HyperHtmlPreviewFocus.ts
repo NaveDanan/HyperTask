@@ -10,8 +10,14 @@
  * process's frame, and its :hover can stay on the element the pointer left.
  */
 
-/** How recent an action in the app must be to show that focus moving into the frame was not the owner's doing. */
-export const HYPER_HTML_PREVIEW_ACT_MS = 500;
+/**
+ * How recent an action in the app must be to show that focus moving into the frame was not the owner's doing. A page
+ * that pulls focus does so within a few milliseconds of the click or key that lets it; a person rarely clicks into the
+ * page this soon after clicking something else in the app, and typing keeps keys this close together.
+ */
+export const HYPER_HTML_PREVIEW_ACT_MS = { pointer: 300, key: 500, focus: 300 } as const;
+/** Modifier keys alone move nothing and are often held as the owner clicks into the page. */
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'OS']);
 
 /** When the app page last saw each kind of owner action (performance.now()). */
 export interface HyperHtmlPreviewFocusSignals {
@@ -27,9 +33,10 @@ export interface HyperHtmlPreviewFocusSignals {
  * its own. A Tab is the owner moving into the frame. A click in the frame reaches only the frame, so the app sees nothing.
  */
 export function hyperHtmlPreviewFocusTaken(signals: HyperHtmlPreviewFocusSignals) {
-  const recent = (time: number) => signals.now - time <= HYPER_HTML_PREVIEW_ACT_MS;
-  if (recent(signals.tab)) return false;
-  return recent(signals.pointer) || recent(signals.key) || recent(signals.focus);
+  const recent = (time: number, ms: number) => signals.now - time <= ms;
+  const act = HYPER_HTML_PREVIEW_ACT_MS;
+  if (recent(signals.tab, act.key)) return false;
+  return recent(signals.pointer, act.pointer) || recent(signals.key, act.key) || recent(signals.focus, act.focus);
 }
 
 /** Watches one preview frame; `taken` reloads its page. Returns a function that stops watching. */
@@ -40,6 +47,7 @@ export function hyperWatchHtmlPreviewFocus(frame: HTMLIFrameElement, taken: () =
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onPointer = () => { seen.pointer = performance.now(); };
   const onKey = (event: KeyboardEvent) => {
+    if (MODIFIERS.has(event.key)) return;
     seen.key = performance.now();
     if (event.key === 'Tab') seen.tab = seen.key;
   };
@@ -48,11 +56,17 @@ export function hyperWatchHtmlPreviewFocus(frame: HTMLIFrameElement, taken: () =
     previous = event.target;
     seen.focus = performance.now();
   };
+  // Focus dropped to nothing (a click on blank space): the owner left that field, so it is not where focus goes back.
+  const onFocusOut = (event: FocusEvent) => {
+    if (event.target !== previous) return;
+    setTimeout(() => { if (document.activeElement === document.body || document.activeElement === null) previous = null; }, 0);
+  };
   const check = () => {
     timer = undefined;
     if (document.activeElement !== frame || !hyperHtmlPreviewFocusTaken({ now: performance.now(), ...seen })) return;
-    const back = previous?.isConnected ? previous : frame.parentElement;
-    back?.focus({ preventScroll: true });
+    // Back to the owner's field; one that cannot take focus now (gone, disabled, inert) leaves it on the panel.
+    if (previous?.isConnected) previous.focus({ preventScroll: true });
+    if (document.activeElement === frame || document.activeElement !== previous) frame.parentElement?.focus({ preventScroll: true });
     taken();
   };
   // The window blurs as focus enters the frame; the check runs once the move has settled.
@@ -60,12 +74,14 @@ export function hyperWatchHtmlPreviewFocus(frame: HTMLIFrameElement, taken: () =
   document.addEventListener('pointerdown', onPointer, true);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('focusin', onFocus, true);
+  document.addEventListener('focusout', onFocusOut, true);
   window.addEventListener('blur', onBlur);
   return () => {
     if (timer !== undefined) clearTimeout(timer);
     document.removeEventListener('pointerdown', onPointer, true);
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('focusin', onFocus, true);
+    document.removeEventListener('focusout', onFocusOut, true);
     window.removeEventListener('blur', onBlur);
   };
 }

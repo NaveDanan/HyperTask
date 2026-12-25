@@ -33,7 +33,7 @@ it('refuses http(s) and ws(s) requests from hyper-app: frames, as an Alt+click o
 });
 
 it('refuses a web request whose frame is already gone when a sandboxed page started it, as a page that removes its child frame on click does', () => {
-  const blocked = (initiatorOrigin: string | undefined, frame: unknown = null) => hyperBlockedFrameRequest({ url: 'http://127.0.0.1:9/alt?d=secret', frame: frame as never, initiatorOrigin });
+  const blocked = (initiatorOrigin: string | undefined, frame: unknown) => hyperBlockedFrameRequest({ url: 'http://127.0.0.1:9/alt?d=secret', frame: frame as never, initiatorOrigin });
   const disposed = { get url(): string { throw new Error('Render frame was disposed'); }, parent: null };
   // A sandboxed page (opaque origin) or a hyper-app: page, with no frame left, or one that can no longer be read.
   for (const initiator of ['null', 'hyper-app://preview-0b9c', 'hyper-app://sandbox'])
