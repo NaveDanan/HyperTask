@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useHyperChromePanel } from '../home/HyperChromePanel';
-import type { HyperBotsApi, HyperBotsDelivery, HyperBotsEvent, HyperBotsSettings } from '@shared/HyperBots';
+import type { HyperBotsApi, HyperBotsDelivery, HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { HyperBotsController, hyperBotsOutbox, type HyperBotsEditOutcome, type HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import { HyperBotSidebar } from './HyperBotSidebar';
@@ -15,7 +15,7 @@ import { HyperBotGroupDialog } from './HyperBotGroupDialog';
 import { HyperBotVaultDialog } from './HyperBotVaultDialog';
 import { HyperBotSettingsDialog } from './HyperBotSettingsDialog';
 import { hyperBotStoredRoom, hyperBotRememberRoom } from './HyperBotSettings';
-import { HyperBotPreviewContext, type HyperBotOpenPreview } from './HyperBotPreview';
+import { HyperBotPreviewContext, hyperBotFilesMayHaveChanged, type HyperBotOpenPreview } from './HyperBotPreview';
 import { hyperBotScopedPreviewApi, useHyperBotPreviewFiles } from './HyperBotPreviewFiles';
 import { HYPER_FILE_PREVIEW_SHEET_WIDTH, HyperFilePreviewPanel } from '../hyper-file-preview/HyperFilePreviewPanel';
 import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as preview, useHyperFilePreviewStore, type HyperFilePreviewPanelState } from '../hyper-file-preview/HyperFilePreviewStore';
@@ -39,13 +39,7 @@ let sessionDetailsOpen: boolean | undefined;
 /** The bot list's width when it is shown inside the screen (not in the app's menu). */
 const inlineSidebarWidth = (row: HTMLElement) =>
   [...row.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0);
-/** Events after which a bot may have changed a stored file: a finished tool step, a run that ended or paused, an approved action that ran. */
-export function hyperBotFilesMayHaveChanged(event: HyperBotsEvent) {
-  if (event.type === 'agent') return event.event.kind === 'tool.completed';
-  if (event.type === 'run') return event.status === 'done' || event.status === 'failed' || event.status === 'waiting_approval';
-  if (event.type === 'approval') return event.status === 'done' || event.status === 'failed';
-  return false;
-}
+export { hyperBotFilesMayHaveChanged };
 export function HyperBotScreen({ userId }: { userId: string }) {
   const [controller] = useState(() => new HyperBotsController(window.hypertask.hyperBots, hyperBotsOutbox(userId)));
   const [restoring, setRestoring] = useState(true);

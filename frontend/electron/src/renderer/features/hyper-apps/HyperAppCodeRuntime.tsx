@@ -210,7 +210,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
       await new Promise(resolve => requestAnimationFrame(resolve));
       picked.current?.(); picked.current = undefined;
     }} />
-    <iframe ref={frame} onLoad={pushTheme} title={hyperParseAppCode(source).name} sandbox={HYPER_APP_SANDBOX} referrerPolicy="no-referrer" src={active?.url} allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+    <iframe ref={frame} onLoad={pushTheme} title={hyperParseAppCode(source).name} sandbox={HYPER_APP_SANDBOX} referrerPolicy="no-referrer" src={active?.url} allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; focus-without-user-activation *"
       style={{ width: '100%', height: '100%', minHeight: 0, border: 0 }} />
   </div>;
 }

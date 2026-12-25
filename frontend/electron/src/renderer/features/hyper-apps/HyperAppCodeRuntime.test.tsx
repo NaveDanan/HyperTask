@@ -69,6 +69,8 @@ it('renders legacy interactive widgets and isolates code apps while validating b
   expect(container.querySelector('button')).toBeNull();
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
   expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+  // Unlike an HTML preview, an app may focus its own first field or canvas when it opens.
+  expect(frame.getAttribute('allow')?.split(';').map(rule => rule.trim())).toContain('focus-without-user-activation *');
   expect(frame.src).toBe('hyper-app://sandbox/example');
   const message = { version: 1, channel, id: crypto.randomUUID(), method: 'storage.set', args: { key: 'captions', value: ['Family trip'] } };
   const send = async (origin: string, source: MessageEventSource | null, data: unknown) => act(async () => {

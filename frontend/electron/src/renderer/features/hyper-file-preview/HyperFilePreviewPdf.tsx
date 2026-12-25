@@ -4,6 +4,7 @@ import { TextLayer, type PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronDown, ChevronUp, Minus, Plus, Scan } from 'lucide-react';
 import { tr as trNow, useTr } from '@/i18n';
 import { HyperFilePreviewAction, HyperFilePreviewFailure, HyperFilePreviewLoading } from './HyperFilePreviewChrome';
+import { hyperIsFindShortcut } from './HyperFilePreviewFind';
 import { hyperOpenPdf } from './HyperFilePreviewPdfDocument';
 import {
   currentPdfPage,
@@ -402,7 +403,7 @@ export default function HyperFilePreviewPdf(props: { data: Uint8Array; name: str
         saveView(event.currentTarget);
       }}
       onKeyDown={event => {
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        if (hyperIsFindShortcut(event)) {
           event.preventDefault();
           event.stopPropagation();
           find.current?.focus();

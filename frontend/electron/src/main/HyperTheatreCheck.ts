@@ -402,7 +402,7 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
  * with that code, as the real host does for a file it cannot read.
  */
 export function hyperTheatreHostPage(load: HyperTheatreStageLoad, locale: 'he' | 'en-US', assets: ReturnType<typeof hyperAppUploadAssets>) {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}"></iframe><script>
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}" allow="focus-without-user-activation *"></iframe><script>
 ${hyperAppMockScript(load.mocks)}
 const frame=document.querySelector('iframe'),channel=${literal(load.channel)},assets=${literal(assets)},source=${literal(load.document)};
 let storage=${literal(load.storage)};window.hyperReports={};window.hyperErrors=[];window.hyperReady=false;window.hyperLoaded=false;

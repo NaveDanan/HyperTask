@@ -263,7 +263,8 @@ it('renders CSV as a table and Markdown rendered, each with a source toggle', as
   onTestFinished(() => { height.mockRestore(); width.mockRestore(); });
   const api = fakeApi({ 'data.csv': 'name,city\nDana,Haifa\n', 'notes.md': '# Title\n\nBody' });
   const root = await mount(['notes.md', 'data.csv'], api);
-  expect([...root.querySelectorAll('[role="columnheader"]')].map(cell => cell.textContent)).toEqual(['name', 'city']);
+  // The table loads on demand; a first, uncached load can take longer than settle().
+  await vi.waitFor(() => expect([...root.querySelectorAll('[role="columnheader"]')].map(cell => cell.textContent)).toEqual(['name', 'city']));
   expect([...root.querySelectorAll('[role="cell"]')].map(cell => cell.textContent)).toEqual(['Dana', 'Haifa']);
   await act(async () => byLabel(root, 'Show source')!.click());
   await settle();

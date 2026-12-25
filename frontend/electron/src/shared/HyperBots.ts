@@ -543,6 +543,8 @@ export interface HyperBotsMessage {
   fileChecks?: HyperBotsFileCheck[];
   /** The model's own reply, kept apart when a handed-over file has faults: `text` is then HyperTask's own message. */
   botDraft?: string;
+  /** Read only: the bot instance that wrote a local reply. A bot deleted and created again under the same id has another. */
+  botInstance?: string;
 }
 /**
  * HyperTask's check of one Word file a reply hands over (its review receipt). `faults`: what is wrong for sure, at most
@@ -702,7 +704,7 @@ export interface HyperBotsApi {
   answerSecretRequest(input: HyperBotSecretAnswer): Promise<import('./api').IpcResult<void>>;
   openSecretSite(input: { requestId: string }): Promise<import('./api').IpcResult<void>>;
   /** With projectId: that project's files folder (shared by all bots), never the bot folder. */
-  listFiles(input: { botId: string; projectId?: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  listFiles(input: { botId: string; projectId?: string; botInstance?: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   listTemplates(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotTemplateItem[]>>;
   openTemplate(input: HyperBotTemplateTarget): Promise<import('./api').IpcResult<string | null>>;
   exportTemplate(input: HyperBotTemplateTarget): Promise<import('./api').IpcResult<boolean>>;

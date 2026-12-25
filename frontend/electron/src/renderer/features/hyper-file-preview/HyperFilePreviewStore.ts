@@ -12,6 +12,11 @@ export interface HyperFilePreviewTab {
   /** Rendered (Markdown, table) or source view; undefined is the kind's default. */
   readonly rendered?: boolean;
   readonly wrap?: boolean;
+  /**
+   * Restored from storage when the app started, not opened by the owner since. An HTML page then waits in source view
+   * until the owner shows it, so a page that misbehaves does not start again on its own. Never saved.
+   */
+  readonly restored?: boolean;
 }
 
 /** The panel of one conversation: hiding it keeps its tabs. Open with no tab, it shows the conversation's files. */
@@ -47,7 +52,7 @@ function load(): Panels {
       const panel = value as Partial<HyperFilePreviewPanelState> | null;
       if (!panel || !Array.isArray(panel.tabs)) continue;
       const tabs = panel.tabs.filter((tab): tab is HyperFilePreviewTab => !!tab && typeof tab.id === 'string' && !!tab.target && typeof tab.target.name === 'string' && typeof tab.target.botId === 'string')
-        .map(tab => ({ ...tab, revision: 0 }));
+        .map(tab => ({ ...tab, revision: 0, restored: true }));
       panels[scope] = {
         open: panel.open === true,
         activeId: tabs.some(tab => tab.id === panel.activeId) ? panel.activeId! : tabs[0]?.id ?? null,
@@ -62,7 +67,7 @@ function load(): Panels {
 function save(panels: Panels) {
   try {
     const kept = Object.entries(panels).filter(([, panel]) => panel.tabs.length > 0 || panel.open).slice(-MAX_SCOPES)
-      .map(([scope, { closed: _closed, ...panel }]) => [scope, panel] as const);
+      .map(([scope, { closed: _closed, ...panel }]) => [scope, { ...panel, tabs: panel.tabs.map(({ restored: _restored, ...tab }) => tab) }] as const);
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch { /* the panel still works for this session when storage is unavailable */ }
 }
@@ -114,8 +119,10 @@ export const hyperFilePreviewActions = {
     const key = hyperFilePreviewFileKey(target);
     const existing = panel.tabs.find(tab => hyperFilePreviewFileKey(tab.target) === key);
     const id = existing?.id ?? hyperFilePreviewTabId(target);
+    // Opening a file is the owner's choice to see it, so it is no longer only restored.
+    const { restored: _restored, ...kept } = existing ?? {};
     const tab: HyperFilePreviewTab = existing
-      ? { ...existing, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: existing.revision + 1 }
+      ? { ...kept as HyperFilePreviewTab, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: existing.revision + 1 }
       : { id, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: 0 };
     let tabs = existing ? panel.tabs.map(row => row.id === id ? tab : row) : [...panel.tabs, tab];
     // Past the limit the first tab that is not this one closes; Ctrl+Shift+T can bring it back.
@@ -135,7 +142,7 @@ export const hyperFilePreviewActions = {
   browse(panel: HyperFilePreviewPanelState, target: HyperBotFileTarget, meta: { size?: number } = {}): HyperFilePreviewPanelState {
     const key = hyperFilePreviewFileKey(target);
     const existing = panel.tabs.find(tab => hyperFilePreviewFileKey(tab.target) === key);
-    if (existing && !existing.target.digest && existing.target.botId === target.botId) {
+    if (existing && !existing.target.digest && existing.target.botId === target.botId && !existing.restored) {
       return panel.open && panel.activeId === existing.id ? panel : { ...panel, open: true, activeId: existing.id };
     }
     return hyperFilePreviewActions.open(panel, target, meta);
@@ -174,6 +181,7 @@ export const hyperFilePreviewActions = {
   },
   setMaximized: (panel: HyperFilePreviewPanelState, maximized: boolean): HyperFilePreviewPanelState =>
     panel.maximized === maximized ? panel : { ...panel, maximized },
+  /** Choosing the rendered or source view by hand also ends a restored tab's wait. */
   patchTab: (panel: HyperFilePreviewPanelState, id: string, patch: Pick<HyperFilePreviewTab, 'rendered' | 'wrap'>): HyperFilePreviewPanelState =>
-    ({ ...panel, tabs: panel.tabs.map(tab => tab.id === id ? { ...tab, ...patch } : tab) }),
+    ({ ...panel, tabs: panel.tabs.map(tab => tab.id === id ? { ...tab, ...patch, ...(patch.rendered !== undefined && { restored: false }) } : tab) }),
 };

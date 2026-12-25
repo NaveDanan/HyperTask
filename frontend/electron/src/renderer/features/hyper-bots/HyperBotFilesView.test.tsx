@@ -15,6 +15,7 @@ vi.mock('@/features/view/view-service', () => ({
 }));
 
 import { HyperBotFilesView } from './HyperBotFilesView';
+import { hyperBotOnFilesChanged } from './HyperBotPreview';
 import { hyperBotProjectFolderNames } from './HyperBotProjectFiles';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -113,10 +114,15 @@ describe('HyperBotFilesView project folders', () => {
     await click(byText(container, 'Open project folder'));
     expect(api.openFolder).toHaveBeenCalledWith({ botId: 'scout', projectId: P1 });
 
+    // Listings kept elsewhere (file links in replies) hear of the deletion.
+    const changed = vi.fn();
+    const off = hyperBotOnFilesChanged(changed);
     await click(byLabel(container, 'Delete brief.md'));
     await click(byLabel(container, 'Confirm delete brief.md'));
     expect(api.deleteFile).toHaveBeenCalledWith({ botId: 'scout', name: 'brief.md', projectId: P1 });
     expect(container.textContent).not.toContain('brief.md');
+    expect(changed).toHaveBeenCalledOnce();
+    off();
   });
 
   it('shows account templates as read-only copies and keeps a project named Templates separate', async () => {

@@ -2,13 +2,13 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronRight, Code2, Copy, Download, Eye, ExternalLink, FolderOpen, FolderTree, RefreshCw, Table2, WrapText } from 'lucide-react';
 import { toast } from 'sonner';
-import { HYPER_BOT_FILE_GONE, hyperBotLaunchesCopy, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
+import { HYPER_BOT_FILE_GONE, HYPER_BOT_PREVIEW_BYTES, hyperBotLaunchesCopy, type HyperBotFileBytes, type HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { HyperBotsApi } from '@shared/HyperBots';
 import type { IpcResult } from '@shared/api';
 import { useI18nStore, useTr } from '@/i18n';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
 import { cn } from '@/lib/utils';
-import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
+import HyperFilePreviewMarkdown from './HyperFilePreviewMarkdown';
 import { HyperBotFileNameText } from '@/features/hyper-bots/HyperBotFileCard';
 import { Button } from '@/components/ui/button';
 import { HyperFilePreviewAction, HyperFilePreviewFailure, HyperFilePreviewLoading, HyperFilePreviewNotice } from './HyperFilePreviewChrome';
@@ -22,8 +22,8 @@ import type { HyperFilePreviewTab } from './HyperFilePreviewStore';
 const HyperFilePreviewSource = lazy(() => import('./HyperFilePreviewSource'));
 const HyperFilePreviewTable = lazy(() => import('./HyperFilePreviewTable'));
 
-/** Text shows its first 1 MB, as in the reference viewer; Save gets the whole file. */
-export const HYPER_FILE_PREVIEW_TEXT_BYTES = 1024 * 1024;
+/** Text shows whole: the source and table views are virtualised, and main sends at most 16 MB. */
+export const HYPER_FILE_PREVIEW_TEXT_BYTES = HYPER_BOT_PREVIEW_BYTES;
 
 /** The toggle's label while rendered (go to source) and while showing source (go back). */
 const HYPER_FILE_PREVIEW_TOGGLE = {
@@ -113,12 +113,16 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   const kind = hyperFilePreviewKind({ name });
   const delimiter = hyperFilePreviewDelimiter({ name });
   const renderedMode = kind === 'markdown' ? 'markdown' : hyperFilePreviewIsHtml(name) ? 'html' : delimiter ? 'table' : null;
-  const rendered = tab.rendered ?? true;
+  // A restored HTML tab waits in source view: its page runs only once the owner opens the file or shows it.
+  const rendered = renderedMode === 'html' && tab.restored ? false : tab.rendered ?? true;
   const defaultWrap = useAppearancePref(prefs => prefs.wordWrap);
   const wrap = tab.wrap ?? defaultWrap;
   const [retry, setRetry] = useState(0);
   const [file, setFile] = useState<HyperFilePreviewRead | null>(null);
   const [reading, setReading] = useState(false);
+  // The tab and revision the last read finished for: a page runs only from the bytes asked for, never the ones shown before.
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const revisionKey = `${tab.id}:${tab.revision}`;
   const [busy, setBusy] = useState<'save' | 'launch' | 'reveal' | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -130,13 +134,14 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
     void readPreview(api, tab.target).then(
       next => {
         if (cancelled) return;
+        setReadFor(revisionKey);
         setFile(current => {
           if (!current?.ok || !next.ok || !sameBytes(current.value.data, next.value.data)) return next;
           // Unchanged bytes keep the view as it is; the actions still take the latest target.
           return current.changed === next.changed && sameTarget(current.target, next.target) ? current : { ...next, value: current.value };
         });
       },
-      () => { if (!cancelled) setFile({ ok: false, messageKey: 'hyperBots.preview.loadError' }); },
+      () => { if (!cancelled) { setReadFor(revisionKey); setFile({ ok: false, messageKey: 'hyperBots.preview.loadError' }); } },
     ).finally(() => { if (!cancelled) setReading(false); });
     return () => { cancelled = true; };
     // A new revision (the same file opened again), a change by the bot, Refresh or Try again reads the file afresh.
@@ -155,7 +160,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   // The header actions act on the file that is shown: the current one once it has changed since the reply.
   const target = file?.ok ? file.target : tab.target;
   const showsSource = !!content && !(renderedMode && rendered);
-  // A rendered page shows the whole file; Copy would take only its first 1 MB, so it waits for the source view.
+  // A rendered page shows the whole file; Copy would take only the part the source view shows, so it waits for that view.
   const htmlCut = renderedMode === 'html' && rendered && !!content?.truncated;
 
   const act = async (which: 'save' | 'launch' | 'reveal', run: () => Promise<IpcResult<unknown>>, fallback: string) => {
@@ -181,10 +186,10 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey, fi
   const body = file === null ? <HyperFilePreviewLoading />
     : !file.ok ? <HyperFilePreviewFailure message={tr(file.messageKey)} onRetry={() => setRetry(value => value + 1)} />
     : textKind ? (!content ? <HyperFilePreviewLoading /> : <Suspense fallback={<HyperFilePreviewLoading />}>
-      {renderedMode === 'html' && rendered ? <HyperFilePreviewHtml data={file.value.data} name={name} />
-        : delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} />
-        : kind === 'markdown' && rendered ? <div className="hfp-scroll" role="region" aria-label={label} tabIndex={0}><HyperMarkdown content={content.text} directional className="hfp-markdown" /></div>
-        : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} />}
+      {renderedMode === 'html' && rendered ? (readFor === revisionKey ? <HyperFilePreviewHtml data={file.value.data} name={name} /> : <HyperFilePreviewLoading />)
+        : delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} positionKey={tab.id} />
+        : kind === 'markdown' && rendered ? <HyperFilePreviewMarkdown text={content.text} label={label} positionKey={tab.id} />
+        : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} positionKey={tab.id} />}
     </Suspense>)
     : Renderer ? <Suspense fallback={<HyperFilePreviewLoading />}><Renderer data={file.value.data} name={name} size={file.value.size} positionKey={tab.id} /></Suspense>
     : <div className="hfp-center hfp-fallback">

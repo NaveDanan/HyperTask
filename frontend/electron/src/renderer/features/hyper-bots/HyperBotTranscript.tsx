@@ -9,7 +9,6 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunEndCause, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { HyperBotAvatarFor, HyperBotMembersAvatar } from './HyperBotAvatar';
 import { HyperBotTurnTools } from './HyperBotApproval';
 import { HyperBotTurnActivity } from './HyperBotTurnActivity';
@@ -21,10 +20,11 @@ import { HyperBotOpenUi } from './HyperBotOpenUi';
 import { HyperBotMessageActions, HyperBotMessageEditor, hyperBotWriteClipboard } from './HyperBotMessageActions';
 import { HyperBotsOutbox, hyperBotsEditable, type HyperBotsEditOutcome, type HyperBotsEditSession } from './HyperBotsController';
 import { hyperModelName } from '@/components/HyperModelCatalog';
+import { useHyperBotPreview } from './HyperBotPreview';
+import { HyperBotReplyFilesContext, HyperBotReplyMarkdown, useHyperBotReplyFiles } from './HyperBotReplyFiles';
 import './HyperBotCoT.css';
 
 const clock = (iso: string, timeFormat: Intl.DateTimeFormat) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
-const MessageMarkdown = memo(HyperMarkdown);
 const HyperBotMessageFiles = memo(function HyperBotMessageFiles({ message, bots }: { message: HyperBotsMessage; bots: HyperBotConfig[] }) {
   const { tr } = useTr();
   const files = message.attachments ?? [];
@@ -143,6 +143,8 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const groups = hyperBotMessageGroups(snapshot.messages, locale), failures = hyperBotFailuresByGroup(groups, snapshot.runs.filter(run => !answeredEnds.has(run.id)));
   const visible = new Set(snapshot.messages.map(message => message.id));
   const runIds = new Set(snapshot.runs.map(run => run.id));
+  // File names in replies open in the preview panel when they name a file the bot or a project of this chat has.
+  const replyFiles = useHyperBotReplyFiles(typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots, snapshot, !!useHyperBotPreview());
 
   // Anchor each run right after its triggering message. When a long chat has not loaded that message, the run goes just
   // before its first loaded reply, so an old run never shows under the newest message; undefined = neither is loaded.
@@ -208,7 +210,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const failure = (run: HyperBotsRunSummary, latest: boolean) => run.stopReason === 'owner' || /^Stopped by the owner\.?$/.test(run.error ?? '')
     ? <p key={run.id} role="status" className="notice hb-run-stopped"><bdi>{botName(run.botId)}</bdi> · {tr('hyperBots.chat.stopped')}</p>
     : <p key={run.id} role={latest ? 'alert' : undefined} className="notice is-error"><bdi>{botName(run.botId)}</bdi> {tr('hyperBots.chat.runFailed')}{run.error ? <>: <bdi>{run.error === hyperEndpointUnavailable ? tr('hyperSettings.models.chooseEndpoint') : run.error}</bdi></> : '.'}</p>;
-  return <div className="transcript-wrap"><div className="transcript" ref={scroll} role="log" aria-label={tr('hyperBots.chat.conversation', { namedArgs: { name } })} onScroll={() => { const element = scroll.current; if (element) nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}><div className="transcript__col" ref={column}>
+  return <HyperBotReplyFilesContext.Provider value={replyFiles}><div className="transcript-wrap"><div className="transcript" ref={scroll} role="log" aria-label={tr('hyperBots.chat.conversation', { namedArgs: { name } })} onScroll={() => { const element = scroll.current; if (element) nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}><div className="transcript__col" ref={column}>
     {snapshot.hasEarlier && <button className="hb-history-link" type="button" onClick={earlier} disabled={loadingEarlier}>{loadingEarlier ? tr('hyperBots.common.loading') : tr('hyperBots.message.loadEarlier')}</button>}
     {!snapshot.messages.length && <div className="empty-chat">{bot ? <HyperBotAvatarFor bot={bot} size={64} /> : <HyperBotMembersAvatar bots={members} size={64} />}<h2 className="empty-chat__title" dir="auto">{name}</h2><p className="empty-chat__sub" dir="auto">{bot ? hyperBotDescription(bot) : tr('hyperBots.chat.sharedConversation', { namedArgs: { members: members.map(member => member.name).join(', ') } })}</p></div>}
     {groups.map(group => { const first = group.messages[0]!, user = first.author.kind === 'user', sender = first.author.kind === 'bot' ? snapshot.settings.bots.find(row => row.id === author(first)) : undefined;
@@ -236,11 +238,11 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {!user && message.runEnd ? <HyperBotRunEndText message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />
               // A handed-over Word file with faults: HyperTask's own words, in the owner's language, instead of the model's.
               : !user && hyperBotHasFileFaults(message.fileChecks) ? <HyperBotFileChecks checks={message.fileChecks!} />
-              : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
+              : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <HyperBotReplyMarkdown content={message.text} message={message} />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
             {/* Under the files: what was checked, and for a run that ended early (its own text above) what is wrong too. */}
             {!user && !!message.fileChecks?.length && (!!message.runEnd || !hyperBotHasFileFaults(message.fileChecks)) && <HyperBotFileChecks checks={message.fileChecks} />}
-            {!user && message.botDraft && hyperBotHasFileFaults(message.fileChecks) && <details className="hb-run-end__details"><summary>{tr('hyperBots.fileCheck.draft')}</summary><MessageMarkdown content={message.botDraft} className="md" directional /></details>}
+            {!user && message.botDraft && hyperBotHasFileFaults(message.fileChecks) && <details className="hb-run-end__details"><summary>{tr('hyperBots.fileCheck.draft')}</summary><HyperBotReplyMarkdown content={message.botDraft} message={message} /></details>}
             {!user && message.runEnd && <HyperBotRunEndDetails message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />}
             {user && <div className="hb-request-footer">
               <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
@@ -269,5 +271,5 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
       </div>
     </div>}
     {turnActivityAt()}<div ref={end} />
-  </div></div></div>;
+  </div></div></div></HyperBotReplyFilesContext.Provider>;
 }
