@@ -121,5 +121,14 @@ it('copies the whole file after Select All, although only some rows are mounted'
   Object.defineProperty(event, 'clipboardData', { value: { setData: (_type: string, value: string) => { copied = value; } } });
   await act(async () => { table.querySelector('[role=cell]')!.dispatchEvent(event); });
   expect(copied).toBe(text);
+  // A selection made smaller after Select All (Shift+arrow, a drag) copies only itself.
+  const cell = table.querySelector('[role=cell]')!;
+  document.getSelection()!.setBaseAndExtent(cell.firstChild ?? cell, 0, cell.firstChild ?? cell, 1);
+  copied = undefined;
+  const second = new Event('copy', { bubbles: true, cancelable: true });
+  Object.defineProperty(second, 'clipboardData', { value: { setData: (_type: string, value: string) => { copied = value; } } });
+  await act(async () => { cell.dispatchEvent(second); });
+  expect(copied).toBeUndefined();
+  expect(second.defaultPrevented).toBe(false);
   view.unmount();
 });

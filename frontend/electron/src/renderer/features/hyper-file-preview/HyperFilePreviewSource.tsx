@@ -18,6 +18,14 @@ const MAX_LINE_CH = 20_000;
 const measuredRows = new Map<string, Map<number, number>>();
 const MAX_MEASURED = 20;
 
+/** The virtualizer keeps only sizes that differ from the estimate, so the earlier ones are merged in. Rows are keyed by index. */
+function keepMeasured(key: string, sizes: Map<number, number>) {
+  const merged = new Map([...(measuredRows.get(key) ?? []), ...sizes]);
+  measuredRows.delete(key);
+  measuredRows.set(key, merged);
+  while (measuredRows.size > MAX_MEASURED) measuredRows.delete(measuredRows.keys().next().value!);
+}
+
 const ALIASES: Record<string, string> = { h: 'c', cc: 'cpp', hpp: 'cpp', htm: 'html', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts', jsonl: 'json', ndjson: 'json', jsonc: 'jsonc', conf: 'ini', config: 'ini', env: 'dotenv', kts: 'kotlin', pyi: 'python', gql: 'graphql', bat: 'batch', cmd: 'batch' };
 /** Prose is shown per line in its own direction; code reads left to right. */
 const PROSE = new Set(['', 'txt', 'log', 'md', 'markdown', 'mdown', 'mkd', 'mdx', 'csv', 'tsv', 'rtf']);
@@ -136,17 +144,14 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
   const layout = useRef(sizesKey);
   useLayoutEffect(() => {
     if (layout.current === sizesKey) return;
+    // The view being left keeps its heights for a return to it; measure() drops them.
+    if (layout.current) keepMeasured(layout.current, virtual.itemSizeCache as Map<number, number>);
     layout.current = sizesKey;
     setMeasured(sizesKey ? measuredRows.get(sizesKey) : undefined);
     virtual.measure();
   }, [virtual, sizesKey]);
   useEffect(() => () => {
-    if (!sizesKey) return;
-    // The virtualizer keeps only sizes that differ from the estimate, so the earlier ones are merged in. Rows are keyed by index.
-    const merged = new Map([...(measuredRows.get(sizesKey) ?? []), ...(virtual.itemSizeCache as Map<number, number>)]);
-    measuredRows.delete(sizesKey);
-    measuredRows.set(sizesKey, merged);
-    while (measuredRows.size > MAX_MEASURED) measuredRows.delete(measuredRows.keys().next().value!);
+    if (sizesKey) keepMeasured(sizesKey, virtual.itemSizeCache as Map<number, number>);
   }, [sizesKey, virtual]);
   useHyperPreviewScroll(scroll, positionKey && `${positionKey}:source:${part}`);
 
@@ -235,6 +240,8 @@ export default function HyperFilePreviewSource({ name, text, wrap, label, positi
     if (pending) {
       revealed.current = { done: reveal, tries: 0 };
       if (currentRange && scroll.current) {
+        // A scroll to the row still being reconciled would undo this one when the row's measured height arrives.
+        virtual.cancelScroll();
         const view = scroll.current.getBoundingClientRect();
         const box = currentRange.getBoundingClientRect();
         const gutter = root.querySelector<HTMLElement>('.hfp-line__number')?.offsetWidth ?? 0;

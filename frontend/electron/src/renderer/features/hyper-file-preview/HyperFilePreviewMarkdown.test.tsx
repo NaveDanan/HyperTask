@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { hyperHeadingSlug } from '@/features/hyper-openbot/transcript/HyperMarkdownFragments';
-import HyperFilePreviewMarkdown from './HyperFilePreviewMarkdown';
+import HyperFilePreviewMarkdown, { hyperRenderedMarkdown } from './HyperFilePreviewMarkdown';
 import { hyperMaskMarkdownFrontmatter } from './HyperMarkdownFrontmatter';
 
 const css = readFileSync('src/renderer/features/hyper-file-preview/HyperFilePreview.css', 'utf8');
@@ -98,6 +98,18 @@ it('renders only the first 1 MB of a very large Markdown file, and says so', asy
   expect(view.container.textContent).toContain('Top');
   expect(view.container.textContent).not.toContain('Beyond the cut');
   view.unmount();
+});
+
+it('counts the 1 MB as UTF-8 bytes, so a Hebrew file is cut at the same size as an English one', () => {
+  const line = 'שלום עולם '.repeat(10) + '\n'; // 101 characters, 181 bytes
+  const text = line.repeat(6_000); // 606,000 characters, 1,086,000 bytes
+  const shown = hyperRenderedMarkdown(text);
+  expect(shown.truncated).toBe(true);
+  expect(new TextEncoder().encode(shown.text).length).toBeLessThanOrEqual(1024 * 1024);
+  expect(shown.text.endsWith('עולם ')).toBe(true);
+  expect(hyperRenderedMarkdown('a😀b\nc', 6)).toEqual({ text: 'a😀b', truncated: true });
+  expect(hyperRenderedMarkdown('ab😀', 4)).toEqual({ text: 'ab', truncated: true });
+  expect(hyperRenderedMarkdown(line, 1024)).toEqual({ text: line, truncated: false });
 });
 
 it('gives repeated headings their own ids, so a link to the second one works', async () => {

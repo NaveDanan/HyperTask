@@ -143,7 +143,8 @@ function readCell(text: string, start: number, end: number, max: number) {
   else {
     cell = '';
     let quoted = false;
-    for (let index = start; index < end; index++) {
+    // Past the cut nothing more is shown, so a huge quoted cell is not decoded whole.
+    for (let index = start; index < end && cell.length <= max; index++) {
       const char = text[index]!;
       if (char === '"') {
         if (quoted && text[index + 1] === '"') {
@@ -157,8 +158,6 @@ function readCell(text: string, start: number, end: number, max: number) {
         }
       }
       cell += char;
-      // Past the cut nothing more is shown, so a huge quoted cell is not decoded whole.
-      if (cell.length > max) break;
     }
   }
   if (cell.length <= max) return cell;

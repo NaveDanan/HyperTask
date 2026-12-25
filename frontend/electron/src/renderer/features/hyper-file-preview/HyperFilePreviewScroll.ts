@@ -23,7 +23,8 @@ export function useHyperPreviewScroll(ref: RefObject<HTMLElement | null>, key: s
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || !key || !ready) return;
-    const saved = positions.get(key);
+    // A key not seen before starts at the top: a virtualiser moving to a new scroller (another part of a file) carries its old offset over.
+    const saved = positions.get(key) ?? (node.scrollTop || node.scrollLeft ? { top: 0, left: 0 } : undefined);
     if (saved) {
       node.scrollTop = saved.top;
       node.scrollLeft = saved.left;

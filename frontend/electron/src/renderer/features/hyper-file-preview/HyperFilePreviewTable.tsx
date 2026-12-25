@@ -44,7 +44,6 @@ export default function HyperFilePreviewTable({ text, delimiter, label, position
     return [numbers, ...hyperTableColumnWidths(sample, columns).map(width => width + 'ch')].join(' ');
   }, [index, columns]);
   const scroll = useRef<HTMLDivElement>(null);
-  const selectedAll = useRef(false);
   const key = positionKey && positionKey + ':table';
   const saved = key ? measuredRows.get(key) : undefined;
   const virtual = useVirtualizer({
@@ -78,17 +77,18 @@ export default function HyperFilePreviewTable({ text, delimiter, label, position
     </div>
     {index.truncated && <HyperFilePreviewNotice>{tr('hyperBots.preview.tableTruncated', { namedArgs: { rows: format.format(LIMITS.maxRows), columns: format.format(LIMITS.maxColumns) } })}</HyperFilePreviewNotice>}
     <div ref={scroll} className="hfp-table" dir={direction} role="table" aria-label={label} aria-rowcount={index.rows} tabIndex={0}
-      onPointerDown={() => { selectedAll.current = false; }}
       onKeyDown={event => {
         if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !(event.code === 'KeyA' || event.key.toLowerCase() === 'a') || event.target !== scroll.current) return;
         // Select All takes the whole file, not only the rows now mounted (or the page around the table).
         event.preventDefault();
-        selectedAll.current = true;
         const content = scroll.current.firstElementChild;
         if (content) document.getSelection()?.setBaseAndExtent(content, 0, content, content.childNodes.length);
       }}
       onCopy={event => {
-        if (!selectedAll.current || document.getSelection()?.isCollapsed !== false) return;
+        // Only a selection still spanning the whole table, as Select All left it, copies the file; a smaller one copies itself.
+        const content = scroll.current?.firstElementChild;
+        const range = document.getSelection()?.rangeCount ? document.getSelection()!.getRangeAt(0) : null;
+        if (!content || !range || range.startContainer !== content || range.startOffset !== 0 || range.endContainer !== content || range.endOffset !== content.childNodes.length) return;
         event.clipboardData.setData('text/plain', text);
         event.preventDefault();
       }}>

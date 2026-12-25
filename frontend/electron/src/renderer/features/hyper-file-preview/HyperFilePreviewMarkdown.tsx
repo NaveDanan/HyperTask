@@ -5,14 +5,29 @@ import { HyperFilePreviewNotice } from './HyperFilePreviewChrome';
 import { hyperMaskMarkdownFrontmatter } from './HyperMarkdownFrontmatter';
 import { useHyperPreviewScroll } from './HyperFilePreviewScroll';
 
-/** Rendered Markdown is not virtualised; past this much text the rendered view shows the start and the source view has the rest. */
-export const HYPER_FILE_PREVIEW_MARKDOWN_CHARS = 1024 * 1024;
+/** Rendered Markdown is not virtualised; past this many bytes (as UTF-8, like the file) the rendered view shows the start and the source view has the rest. */
+export const HYPER_FILE_PREVIEW_MARKDOWN_BYTES = 1024 * 1024;
 
-/** The rendered part of a Markdown file: at most `limit` characters, cut at the end of a line. */
-export function hyperRenderedMarkdown(text: string, limit = HYPER_FILE_PREVIEW_MARKDOWN_CHARS) {
-  if (text.length <= limit) return { text, truncated: false };
-  const end = text.lastIndexOf('\n', limit);
-  return { text: text.slice(0, end > 0 ? end : limit), truncated: true };
+/** The length of the longest start of `text` that is at most `limit` bytes in UTF-8, never splitting a surrogate pair. */
+function utf8Prefix(text: string, limit: number) {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    const pair = code >= 0xd800 && code <= 0xdbff && index + 1 < text.length;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : pair ? 4 : 3;
+    if (bytes > limit) return index;
+    if (pair) index++;
+  }
+  return text.length;
+}
+
+/** The rendered part of a Markdown file: at most `limit` UTF-8 bytes, cut at the end of a line. */
+export function hyperRenderedMarkdown(text: string, limit = HYPER_FILE_PREVIEW_MARKDOWN_BYTES) {
+  // A UTF-16 unit is at most 3 bytes, so a short text needs no count.
+  const fits = text.length * 3 <= limit ? text.length : utf8Prefix(text, limit);
+  if (fits === text.length) return { text, truncated: false };
+  const end = text.lastIndexOf('\n', fits);
+  return { text: text.slice(0, end > 0 ? end : fits), truncated: true };
 }
 
 /**
