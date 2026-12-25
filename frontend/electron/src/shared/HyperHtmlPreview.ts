@@ -20,14 +20,23 @@ export const HYPER_HTML_PREVIEW_SANDBOX = 'allow-scripts';
  * This first script cancels clicks on links that leave the document; links within the page still scroll.
  * It is a convenience, not a limit: a page that removes it only blanks itself.
  */
-export const HYPER_HTML_PREVIEW_LINK_GUARD = '<script>addEventListener("click",function(e){var t=e.target,a=t&&t.closest&&t.closest("a[href],area[href]");if(!a)return;var h=a.getAttribute("href")||"";'
+export const HYPER_HTML_PREVIEW_LINK_GUARD = '<script>addEventListener("click",function(e){var t=e.target,a=t&&t.closest&&t.closest("a,area");if(!a)return;'
+  // SVG links may still use xlink:href; a link with neither is not a link.
+  + 'var h=a.getAttribute("href");if(h===null)h=a.getAttributeNS("http://www.w3.org/1999/xlink","href");if(h===null)return;'
+  // "#" and "#name" stay in the page, as does a full address that differs only in its fragment.
+  + 'if(h.trim().charAt(0)==="#")return;'
   + 'try{var u=new URL(h,location.href)}catch(x){e.preventDefault();return}'
   + 'if(!(u.hash&&u.href.split("#")[0]===location.href.split("#")[0]))e.preventDefault()},true)</script>';
 
-/** Leading byte-order mark, white space, comments and doctype: a script before the doctype would switch the page to quirks mode. */
-const PROLOGUE = /^\uFEFF?(?:\s|<!--[\s\S]*?-->)*(?:<!doctype[^>]*>)?/i;
+const SKIP = '(?:\\s|<!--[\\s\\S]*?-->)*';
+/**
+ * Where the guard goes: past a leading byte-order mark, white space, comments, XML declaration and doctype (a script
+ * before the doctype switches the page to quirks mode), then past an explicit `<html>` and `<head>` start tag (a script
+ * before `<head>` makes the parser open its own head and drop that tag's attributes).
+ */
+const PROLOGUE = new RegExp(`^\\uFEFF?(?:\\s|<!--[\\s\\S]*?-->|<\\?[^>]*>)*(?:<!doctype[^>]*>)?${SKIP}(?:<html(?:\\s[^>]*)?>${SKIP})?(?:<head(?:\\s[^>]*)?>)?`, 'i');
 
-/** The page as served: the file's own markup with the link guard placed first after its doctype. */
+/** The page as served: the file's own markup with the link guard placed first, inside its head when it has one. */
 export function hyperHtmlPreviewDocument(html: string) {
   const prologue = PROLOGUE.exec(html)?.[0] ?? '';
   return prologue + HYPER_HTML_PREVIEW_LINK_GUARD + html.slice(prologue.length);

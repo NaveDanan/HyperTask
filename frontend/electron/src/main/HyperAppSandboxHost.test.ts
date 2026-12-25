@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
-import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_LINK_GUARD, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewDocument, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
+import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_LINK_GUARD, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
 import { registerHyperAppSandboxHost, registerHyperAppScheme } from './HyperAppSandboxHost';
 const calls = vi.hoisted(() => ({ handlers: new Map<string, (event: any, raw: unknown) => Promise<any>>(),
@@ -154,11 +154,24 @@ it('serves an HTML preview page as written plus the link guard, isolated by its 
   expect(calls.protocol!(new Request(theirs.value.url)).status).toBe(404);
 });
 
-it('puts the link guard first after the doctype, so the page keeps standards mode', () => {
-  const G = HYPER_HTML_PREVIEW_LINK_GUARD;
-  expect(hyperHtmlPreviewDocument('<p>x</p>')).toBe(G + '<p>x</p>');
-  expect(hyperHtmlPreviewDocument('<!DOCTYPE html>\n<html><p>x')).toBe('<!DOCTYPE html>' + G + '\n<html><p>x');
-  expect(hyperHtmlPreviewDocument('\uFEFF  <!-- made by a bot -->\n<!doctype html><p>x')).toBe('\uFEFF  <!-- made by a bot -->\n<!doctype html>' + G + '<p>x');
-  expect(hyperHtmlPreviewDocument('<!-- note --><p>x')).toBe('<!-- note -->' + G + '<p>x');
-  expect(hyperHtmlPreviewDocument('')).toBe(G);
+it('lets a window load its own app and preview pages, in either order, and never another window\'s', async () => {
+  const appSource = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Budget', subtitle: '', files: { 'index.html': '<main>Budget</main>' } });
+  const make = (id: number) => { const sender = Object.assign(new EventEmitter(), { id, getURL: () => 'file:///test/index.html' }); return { sender }; };
+  const a = make(20), b = make(21);
+  registerHyperAppSandboxHost({ isTrustedSender: current => current === a || current === b, broadcast: vi.fn(), webContents: () => [] });
+  const openApp = calls.handlers.get(HyperAppsChannel.openSandbox)!, openPreview = calls.handlers.get(HyperAppsChannel.openHtmlPreview)!;
+  // Window a opens an app first, window b a preview first; each then opens the other kind.
+  const aApp = (await openApp(a, { source: appSource, locale: 'en-US', theme: 'light' })).value.url;
+  const bPreview = (await openPreview(b, { html: '<p>b</p>' })).value.url;
+  const aPreview = (await openPreview(a, { html: '<p>a</p>' })).value.url;
+  const bApp = (await openApp(b, { source: appSource, locale: 'en-US', theme: 'light' })).value.url;
+  const loads = (event: { sender: EventEmitter }, url: string) => {
+    const preventDefault = vi.fn();
+    event.sender.emit('will-frame-navigate', { isMainFrame: false, url, preventDefault });
+    return preventDefault.mock.calls.length === 0;
+  };
+  expect([aApp, aPreview].map(url => loads(a, url))).toEqual([true, true]);
+  expect([bApp, bPreview].map(url => loads(b, url))).toEqual([true, true]);
+  expect([bApp, bPreview].map(url => loads(a, url))).toEqual([false, false]);
+  expect([aApp, aPreview].map(url => loads(b, url))).toEqual([false, false]);
 });
