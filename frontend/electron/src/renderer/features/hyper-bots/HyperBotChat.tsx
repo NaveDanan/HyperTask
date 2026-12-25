@@ -63,7 +63,7 @@ function HyperBotNewConversation({ blocked, resetting, onConfirm }: { blocked?: 
   </div>;
 }
 export function HyperBotChat({ state, outbox, actions, bot, name, members, detailsOpen, onDetails, onSettings, onGroup, preview, hidden }: { state: HyperBotsViewState & { snapshot: HyperBotsSnapshot }; outbox: HyperBotsOutbox; actions: HyperBotActions; bot?: HyperBotConfig; name: string; members: HyperBotConfig[]; detailsOpen: boolean; onDetails: () => void; onSettings: () => void; onGroup: () => void;
-  /** The file preview panel's toggle, shown while it has tabs. */
+  /** The file preview panel's toggle; the panel opens with or without a file. */
   preview?: { open: boolean; onToggle: () => void };
   /** The maximised preview covers the chat: it keeps its place but takes no focus. */
   hidden?: boolean }) {

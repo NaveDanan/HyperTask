@@ -35,7 +35,7 @@ it('closing activates the next tab at the same place, else the last; closing the
   expect(panel).toMatchObject({ open: false, tabs: [], activeId: null });
 });
 
-it('closes others, the tabs after one, and all; moves a tab; keeps the panel shut without tabs', () => {
+it('closes others, the tabs after one, and all; moves a tab; opens with no tab to list the files', () => {
   const panel = opened('a', 'b', 'c', 'd');
   const b = hyperFilePreviewTabId(target('b'));
   expect(ids(A.closeOthers(panel, b))).toEqual(['b']);
@@ -46,7 +46,7 @@ it('closes others, the tabs after one, and all; moves a tab; keeps the panel shu
   expect(A.closeAll(panel).tabs).toEqual([]);
   expect(ids(A.move(panel, hyperFilePreviewTabId(target('d')), 0))).toEqual(['d', 'a', 'b', 'c']);
   expect(A.move(panel, b, 9)).toBe(panel);
-  expect(A.setOpen(HYPER_FILE_PREVIEW_EMPTY, true)).toBe(HYPER_FILE_PREVIEW_EMPTY);
+  expect(A.setOpen(HYPER_FILE_PREVIEW_EMPTY, true)).toEqual({ ...HYPER_FILE_PREVIEW_EMPTY, open: true });
   expect(A.patchTab(panel, b, { rendered: false, wrap: true }).tabs[1]).toMatchObject({ rendered: false, wrap: true });
 });
 
@@ -57,6 +57,30 @@ it('hiding the panel or closing its last tab restores it from maximised, so the 
   // Showing it again does not change a maximised panel that is open.
   expect(A.setOpen(maximized, true)).toBe(maximized);
   expect(A.closeAll(maximized)).toMatchObject({ open: false, maximized: false, tabs: [] });
+});
+
+it('opens a file from the file list in the tab that shows it, as the current file', () => {
+  const project = '44444444-4444-4444-8444-444444444444';
+  const digest = 'f'.repeat(64);
+  // From a reply: one version of a project file, written by scribe.
+  const panel = A.open(opened('a.md'), { botId: 'scribe', name: 'plan.md', projectId: project, digest });
+  const [, card] = panel.tabs;
+  // The list reads project files through a bot of the conversation (scribe may since have left it): the same tab now
+  // shows the current file, read through that bot.
+  const browsed = A.browse(A.activate(panel, panel.tabs[0]!.id), { botId: 'scout', name: 'plan.md', projectId: project }, { size: 4 });
+  expect(ids(browsed)).toEqual(['a.md', 'plan.md']);
+  expect(browsed.activeId).toBe(card!.id);
+  expect(browsed.tabs[1]).toMatchObject({ target: { botId: 'scout', name: 'plan.md', projectId: project }, revision: 1, size: 4 });
+  // Its card, from scribe's reply, opens in the same tab again.
+  expect(ids(A.open(browsed, { botId: 'scribe', name: 'plan.md', projectId: project, digest }))).toEqual(['a.md', 'plan.md']);
+  expect(browsed.tabs[1]!.target.digest).toBeUndefined();
+  // A tab of the current file only activates, and the one on show stays as it is.
+  const again = A.browse(A.setOpen(browsed, false), target('a.md'));
+  expect(again).toMatchObject({ open: true, activeId: browsed.tabs[0]!.id });
+  expect(again.tabs[0]!.revision).toBe(0);
+  expect(A.browse(again, target('a.md'))).toBe(again);
+  // A file with no tab opens in a new one.
+  expect(ids(A.browse(again, target('b.txt')))).toEqual(['a.md', 'plan.md', 'b.txt']);
 });
 
 it('reopens the most recently closed tab with its view choices, once', () => {
