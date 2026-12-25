@@ -570,6 +570,8 @@ export const HYPER_BOTS_RUN_END_CAUSES = ['stopped', 'failedSteps', 'limit', 're
 export type HyperBotsRunEndCause = typeof HYPER_BOTS_RUN_END_CAUSES[number];
 export interface HyperBotsRunEnd { cause: HyperBotsRunEndCause }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
+/** A run keeps its last this many trace entries (steps and thoughts); a longer run's first ones are gone. */
+export const HYPER_BOTS_MAX_TRACE_ENTRIES = 120;
 export interface HyperBotsRunSummary {
   workPlan?: import('./HyperAgent').HyperAgentPlan;
   stopReason?: 'owner';
