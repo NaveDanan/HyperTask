@@ -246,6 +246,7 @@ const MessageRow = z.object({
   botDraft: z.string().max(HYPER_BOT_PROMPT_LIMIT).optional().catch(undefined),
   uploadKey: z.string().optional(),
   localReplyBy: z.uuid().optional().catch(undefined),
+  replyInstance: z.uuid().optional().catch(undefined),
 });
 const TimestampMs = z.number().finite().nonnegative();
 const TraceEntrySchema = z.discriminatedUnion('kind', [
@@ -314,7 +315,7 @@ const Shape = z.object({
   retiredRooms: z.array(z.string()).default([]).catch([]),
 });
 
-type Stored = HyperBotsMessage & { localReplyBy?: string; uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null;
+type Stored = HyperBotsMessage & { localReplyBy?: string; replyInstance?: string; uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null;
   turnDecision?: TurnDecision; turnDecisions?: (TurnDecision & { runId: string })[]; a2ui?: unknown[] };
 type Tomb = z.infer<typeof Tombstone>;
 type State = {
@@ -340,9 +341,10 @@ const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approv
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-// A local reply names the bot instance that wrote it, so the renderer never takes its files from a bot deleted and created again under the same id.
-const strip = ({ localReplyBy, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage =>
-  copy({ ...m, ...(localReplyBy && m.author.kind === 'bot' && { botInstance: localReplyBy }) });
+// A bot reply names the bot instance that wrote it (replyInstance; localReplyBy, a provenance mark, for older replies), so the renderer
+// never takes its files from a bot deleted and created again under the same id.
+const strip = ({ localReplyBy, replyInstance, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage =>
+  copy({ ...m, ...((replyInstance ?? localReplyBy) && m.author.kind === 'bot' && { botInstance: replyInstance ?? localReplyBy }) });
 export const hyperBotsRunSummary = ({ agentState: _agent, transcript: _t, externalSeen: _external, planReminder: _planReminder, openPlanNoticed: _openPlan, planToolSteps: _planSteps, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
   templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => copy(run);
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
@@ -694,7 +696,7 @@ export class HyperBotsStore {
     st.approvals = st.approvals.filter(approval => !runs.has(approval.runId));
   }
 
-  addMessage(input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { localReplyBy?: string }): { message: HyperBotsMessage; created: boolean; sameText: boolean } {
+  addMessage(input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { localReplyBy?: string; replyInstance?: string }): { message: HyperBotsMessage; created: boolean; sameText: boolean } {
     const { message, created, sameText } = this.addMessageWithRuns(input, null);
     return { message, created, sameText };
   }
@@ -705,7 +707,7 @@ export class HyperBotsStore {
    * record was pruned is recalled from its tombstone and never gets runs again.
    */
   addMessageWithRuns(
-    input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string; localReplyBy?: string }, plan: HyperBotsPlanEntry[] | null,
+    input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string; localReplyBy?: string; replyInstance?: string }, plan: HyperBotsPlanEntry[] | null,
     seed: (trigger: HyperBotsMessage, botId: string) => HyperBotsChatMessage[] = () => [],
     replaces?: { messageId: string; busy?: (runId: string) => boolean; revision?: number; seen?: string },
   ): HyperBotsStored {
@@ -737,7 +739,7 @@ export class HyperBotsStore {
       const m: Stored = {
         id: randomUUID(), roomId: input.roomId, clientMessageId: input.clientMessageId, author: copy(input.author), text: input.text,
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
-        ...(input.localReplyBy && { localReplyBy: input.localReplyBy }),
+        ...(input.localReplyBy && { localReplyBy: input.localReplyBy }), ...(input.replyInstance && { replyInstance: input.replyInstance }),
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),

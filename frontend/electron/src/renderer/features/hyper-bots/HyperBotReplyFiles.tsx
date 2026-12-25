@@ -45,23 +45,17 @@ export function hyperBotReplyFileReference(text: string, kind: 'code' | 'link'):
 }
 
 /**
- * The texts in a reply that may name a file (inline code, link targets, link definitions), more than Markdown finds:
- * replies are drawn again only when what these resolve to changes.
+ * Whether a reply may hold a Markdown link that is not a web address: inline links, reference links and definitions
+ * (more than Markdown finds). Only those are drawn again when a listing changes; inline code follows by itself.
  */
-export function hyperBotReplyFileCandidates(content: string): [string, 'code' | 'link'][] {
-  const found: [string, 'code' | 'link'][] = [];
-  for (const match of content.matchAll(/(`+)([^`][\s\S]*?)\1(?!`)/g)) found.push([match[2]!, 'code']);
-  for (const match of content.matchAll(/\]\(\s*(<[^>\n]*>|[^\s)]+)|^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]*>|\S+)/gm)) {
-    found.push([(match[1] ?? match[2]!).replace(/^<|>$/g, ''), 'link']);
-  }
-  return found;
-}
+export const hyperBotReplyMayLink = (content: string) => /\]\s*[([]|^ {0,3}\[[^\]\n]+\]:/m.test(content);
 
 /**
  * The listed file a reply names, or null. A file the reply handed over decides where that name is (and is linked only
  * while it is listed there); otherwise a project the reply's own run used, then the bot's folder (of the instance that
- * wrote the reply), then the one other project of the chat that has it. Two projects with the name: no link. A name
- * differing only in letter case matches when the folder has just one such file (Windows).
+ * wrote the reply, so never for a reply whose writer is unknown), then the one other project of the chat that has it.
+ * Two projects with the name, or a project of the run that is not listed: no guess. A name differing only in letter
+ * case matches when the folder has just one such file (Windows). A project file opens through the bot that listed it.
  */
 export function hyperBotResolveReplyFile(index: HyperBotReplyFileIndex, reply: HyperBotReplySource, names: readonly string[]): HyperBotFileTarget | null {
   for (const name of names) {
@@ -81,15 +75,15 @@ function resolveName(index: HyperBotReplyFileIndex, reply: HyperBotReplySource, 
     return same.length === 1 ? same[0] : undefined;
   };
   const target = (folder: HyperBotReplyFolder, found: string, digest?: string): HyperBotFileTarget => ({
-    botId: reply.botId, name: found, ...(digest && { digest }), ...(!folder.projectId && folder.botInstance && { botInstance: folder.botInstance }),
+    botId: folder.botId, name: found, ...(digest && { digest }), ...(!folder.projectId && folder.botInstance && { botInstance: folder.botInstance }),
     ...(folder.projectId && { projectId: folder.projectId }), ...(folder.projectName && { projectName: folder.projectName }),
   });
-  const botFolder = index.folders.find(folder => !folder.projectId && folder.botId === reply.botId && folder.botInstance === reply.botInstance);
+  const botFolder = reply.botInstance ? index.folders.find(folder => !folder.projectId && folder.botId === reply.botId && folder.botInstance === reply.botInstance) : undefined;
   const project = (projectId: string) => index.folders.find(folder => folder.projectId === projectId);
   const own = (reply.own ?? []).filter(file => file.botId === reply.botId && file.name.toLowerCase() === lower);
   if (own.length) {
     for (const file of own) {
-      const folder = file.projectId ? project(file.projectId) : (!file.botInstance || file.botInstance === reply.botInstance) ? botFolder : undefined;
+      const folder = file.projectId ? project(file.projectId) : !file.botInstance || file.botInstance === reply.botInstance ? botFolder : undefined;
       if (folder?.names.includes(file.name)) return target(folder, file.name, file.digest);
     }
     return null;
@@ -103,6 +97,7 @@ function resolveName(index: HyperBotReplyFileIndex, reply: HyperBotReplySource, 
   if (fromRun !== undefined) return fromRun;
   const fromBot = listed(botFolder);
   if (botFolder && fromBot) return target(botFolder, fromBot);
+  if (runProjects.some(id => !project(id))) return undefined;
   return single(index.folders.filter(folder => folder.projectId && !runProjects.includes(folder.projectId)));
 }
 
@@ -116,17 +111,17 @@ const replyInstance = (message: Pick<HyperBotsMessage, 'botInstance' | 'attachme
   message.botInstance ?? [...message.attachments ?? [], ...message.artifacts ?? []].find(file => !file.projectId && file.botInstance)?.botInstance;
 
 /**
- * What the chat's replies may name: the folders of the configured bots that wrote them (per writing instance), the
- * projects the chat's file steps and files used (most recent first), known project names, the projects each run's file
+ * What the chat's replies may name: the folders of the configured bots that wrote them (per writing instance, when
+ * known), the projects the chat's finished file steps and files used (most recent first), known project names, the projects each run's file
  * steps used, and a configured bot to list project folders with.
  */
 export function hyperBotReplyScopes(snapshot: Pick<HyperBotsSnapshot, 'messages' | 'runs' | 'approvals' | 'settings' | 'roomId'>) {
   const configured = new Set(snapshot.settings.bots.map(bot => bot.id));
-  const bots = new Map<string, { botId: string; botInstance?: string }>();
+  const bots = new Map<string, { botId: string; botInstance: string }>();
   for (const message of snapshot.messages) {
     if (message.author.kind !== 'bot' || !configured.has(message.author.botId)) continue;
     const botInstance = replyInstance(message);
-    bots.set(message.author.botId + '|' + (botInstance ?? ''), { botId: message.author.botId, ...(botInstance && { botInstance }) });
+    if (botInstance) bots.set(message.author.botId + '|' + botInstance, { botId: message.author.botId, botInstance });
   }
   const used: { id: string; at: number }[] = [];
   const names = new Map<string, string>();
@@ -141,9 +136,9 @@ export function hyperBotReplyScopes(snapshot: Pick<HyperBotsSnapshot, 'messages'
   };
   const projectOf = (args: unknown) => args && typeof args === 'object' ? (args as Record<string, unknown>).projectId : undefined;
   for (const run of snapshot.runs) {
-    for (const entry of run.trace ?? []) if (entry.kind === 'tool' && hyperBotIsFileTool(entry.tool)) note(projectOf(entry.args), entry.startedAt, undefined, run.id);
+    for (const entry of run.trace ?? []) if (entry.kind === 'tool' && entry.status === 'done' && hyperBotIsFileTool(entry.tool)) note(projectOf(entry.args), entry.startedAt, undefined, run.id);
   }
-  for (const approval of snapshot.approvals) if (hyperBotIsFileTool(approval.tool)) note(projectOf(approval.args), Date.parse(approval.createdAt), undefined, approval.runId);
+  for (const approval of snapshot.approvals) if (approval.status === 'done' && hyperBotIsFileTool(approval.tool)) note(projectOf(approval.args), Date.parse(approval.createdAt), undefined, approval.runId);
   for (const message of snapshot.messages) {
     for (const file of [...message.attachments ?? [], ...message.artifacts ?? []]) note(file.projectId, Date.parse(message.createdAt), file.projectName);
   }
@@ -241,36 +236,34 @@ function HyperBotReplyFileLink({ target, label, onOpen }: { target: HyperBotFile
   </button>;
 }
 
+type HyperBotReplyMessage = Pick<HyperBotsMessage, 'author' | 'runId' | 'botInstance' | 'attachments' | 'artifacts'>;
+/** What of a reply decides its file links: snapshots bring new copies of the same reply, which change nothing. */
+const replyKey = (message: HyperBotReplyMessage) =>
+  JSON.stringify([message.author.kind === 'bot' ? message.author.botId : null, message.runId, replyInstance(message), ownFiles(message)]);
+
 /** A bot's reply as Markdown, with the files it names opening in the preview panel. */
-export const HyperBotReplyMarkdown = memo(function HyperBotReplyMarkdown({ content, message }: {
-  content: string; message: Pick<HyperBotsMessage, 'author' | 'runId' | 'botInstance' | 'attachments' | 'artifacts'>;
-}) {
+export const HyperBotReplyMarkdown = memo(function HyperBotReplyMarkdown({ content, message }: { content: string; message: HyperBotReplyMessage }) {
   const files = useContext(HyperBotReplyFilesContext);
   const open = useHyperBotPreview();
   const botId = message.author.kind === 'bot' ? message.author.botId : undefined;
-  // Snapshots bring new copies of the same files and lists: the reply is looked up again only when they differ.
-  const own = ownFiles(message);
-  const instance = replyInstance(message);
   const runProjects = (message.runId && files?.runProjects.get(message.runId)) || undefined;
-  const sourceKey = JSON.stringify([botId, instance, own, runProjects]);
+  const sourceKey = replyKey(message) + JSON.stringify(runProjects ?? null);
   // The source is summed up by sourceKey.
-  const source = useMemo<HyperBotReplySource | undefined>(() => botId ? { botId, ...(instance && { botInstance: instance }), own, ...(runProjects && { runProjects }) } : undefined, [sourceKey]);
+  const source = useMemo<HyperBotReplySource | undefined>(() => {
+    const botInstance = replyInstance(message);
+    return botId ? { botId, ...(botInstance && { botInstance }), own: ownFiles(message), ...(runProjects && { runProjects }) } : undefined;
+  }, [sourceKey]);
   const index = files?.index;
   const match = useMemo(() => (reference: string, kind: 'code' | 'link') => {
     const names = index && source ? hyperBotReplyFileReference(reference, kind) : null;
     return names ? hyperBotResolveReplyFile(index!, source!, names) : null;
   }, [index, source]);
-  // Drawn again (Streamdown keeps drawn blocks) only when a file this reply names is found, gone or another one.
-  const drawn = useMemo(() => hyperBotReplyFileCandidates(content).flatMap(([reference, kind]) => {
-    const file = match(reference, kind);
-    return file ? [kind + ':' + reference + '=' + JSON.stringify(file)] : [];
-  }).join('\n'), [content, match]);
+  // Links are found while Markdown is read, so a reply with links is read again (its own lookup, its own processor)
+  // when the listing or the reply changes; inline code, and replies without links, follow the lookup as they are.
+  const mayLink = hyperBotReplyMayLink(content);
+  const id = mayLink ? (index ? listingId(index) : 0) + ' ' + sourceKey : 'code';
   const fileLinks = useMemo<HyperMarkdownFileLinks | undefined>(() => !open || !source ? undefined : {
-    id: (index ? listingId(index) : 0) + ' ' + sourceKey,
-    key: drawn,
-    match,
-    render: (target, label) => <HyperBotReplyFileLink target={target as HyperBotFileTarget} label={label} onOpen={open} />,
-    // sourceKey sums up source.
-  }, [open, source, drawn, match, index, sourceKey]);
+    id, match, render: (target, label) => <HyperBotReplyFileLink target={target as HyperBotFileTarget} label={label} onOpen={open} />,
+  }, [open, source, id, match]);
   return <HyperMarkdown content={content} className="md" directional fileLinks={fileLinks} />;
-});
+}, (before, after) => before.content === after.content && (before.message === after.message || replyKey(before.message) === replyKey(after.message)));

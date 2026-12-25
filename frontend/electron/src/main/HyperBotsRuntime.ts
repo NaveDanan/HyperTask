@@ -3456,7 +3456,7 @@ export class HyperBotsRuntime {
     }
     const { message, created } = this.store.addMessage({
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text, model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1,
-      ...(!isCloudRoom(run.roomId) && !this.externalInput(run) && { localReplyBy: run.botInstance }),
+      ...(!isCloudRoom(run.roomId) && !this.externalInput(run) && { localReplyBy: run.botInstance }), ...(run.botInstance && { replyInstance: run.botInstance }),
       ...(reply.openui && !faulty.size && { openui: reply.openui }), ...(attachments.length && { attachments }), ...(artifacts.length && { artifacts }),
       ...(templateOffers.length && { templateOffers }), ...(fileChecks.length && { fileChecks }), ...(botDraft && { botDraft }),
     });
@@ -3605,7 +3605,7 @@ export class HyperBotsRuntime {
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId },
       text: hyperBotRunEndText(cause, saved) + (faults ? `\n\n${hyperBotFileCheckText(fileChecks)}` : ''),
       model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1, runEnd: { cause },
-      ...(!this.externalInput(run) && { localReplyBy: run.botInstance }),
+      ...(!this.externalInput(run) && { localReplyBy: run.botInstance }), ...(run.botInstance && { replyInstance: run.botInstance }),
       ...(attachments.length && { attachments }), ...(artifacts.length && { artifacts }), ...(fileChecks.length && { fileChecks }),
     });
     if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });

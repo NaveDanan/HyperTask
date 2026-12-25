@@ -51,8 +51,14 @@ test('a local bot reply names the bot instance that wrote it, and nothing else d
   s.addMessage({ ...msg('r1', 'k1', 'asked'), localReplyBy: instance });
   s.addMessage({ ...msg('r1', 'k2', 'reply'), author: { kind: 'bot', botId: 'b1' }, localReplyBy: instance });
   s.addMessage({ ...msg('r1', 'k3', 'cloud reply'), author: { kind: 'bot', botId: 'b1' } });
-  expect(s.listMessages('r1').map(m => [m.text, m.botInstance])).toEqual([['asked', undefined], ['reply', instance], ['cloud reply', undefined]]);
+  // A reply that is not marked as the local bot's own words (it used outside input) still names its writer.
+  s.addMessage({ ...msg('r1', 'k4', 'reply on uploads'), author: { kind: 'bot', botId: 'b1' }, replyInstance: instance });
+  expect(s.listMessages('r1').map(m => [m.text, m.botInstance])).toEqual([['asked', undefined], ['reply', instance], ['cloud reply', undefined], ['reply on uploads', instance]]);
+  expect(s.listMessages('r1')[3]).not.toHaveProperty('replyInstance');
   expect(s.listMessages('r1')[0]).not.toHaveProperty('localReplyBy');
+  // Only the marked reply counts as the bot's own words in its history.
+  const next = s.addMessage(msg('r1', 'k5', 'next')).message;
+  expect(s.promptHistory(next, 10_000, 'b1')).toEqual(['[Owner]: asked', '[Local bot @b1]: reply', '[Bot @b1]: cloud reply', '[Bot @b1]: reply on uploads']);
 });
 
 test('runs: create, update, model never changes, filters', () => {

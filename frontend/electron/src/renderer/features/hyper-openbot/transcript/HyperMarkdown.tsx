@@ -142,10 +142,9 @@ export function hyperMarkdownTranslations(tr: (key: string) => string): Streamdo
 /**
  * Files a reply may name: `match` finds the file an inline code span or a link that is not http(s)/mail names (null:
  * none, and it stays as it is), `render` draws its link, with the link's own label for a link. `id` is the same only
- * for lookups that give the same answers; the Markdown is drawn again when `key` (what the text's names resolve to)
- * changes.
+ * for lookups that find the same links in the text; the Markdown is read again when it changes.
  */
-export interface HyperMarkdownFileLinks { id: string; key: string; match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
+export interface HyperMarkdownFileLinks { id: string; match(reference: string, kind: 'code' | 'link'): unknown; render(file: unknown, label?: ReactNode): ReactNode }
 /** The text of drawn Markdown children. */
 export const hyperMarkdownText = (children: ReactNode): string => typeof children === 'string' || typeof children === 'number' ? String(children)
   : Array.isArray(children) ? children.map(hyperMarkdownText).join('') : '';
@@ -201,9 +200,9 @@ export function HyperMarkdown({ content, preserveLineBreaks = false, directional
   const { tr } = useTr();
   // Word wrap and the code size of the Appearance settings (styles/appearance-typography.css) apply here.
   const wordWrap = useAppearancePref((prefs) => prefs.wordWrap);
-  // Streamdown keeps drawn blocks until their place in the text changes, so file links that were found, went or changed
-  // are drawn by mounting it again (fileLinks.key). Until then the plugin's lookup gives the same answers.
-  const drawn = fileLinks && 'files:' + fileLinks.key;
+  // Streamdown keeps drawn blocks until their place in the text changes, so links that were found, went or changed are
+  // drawn by mounting it again (fileLinks.id). Inline code follows the lookup without it.
+  const drawn = fileLinks && 'files:' + fileLinks.id;
   const rehypePlugins = useMemo(() => {
     if (!fileLinks) return directional ? directionalRehypePlugins : undefined;
     const { harden, ...before } = defaultRehypePlugins;
