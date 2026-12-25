@@ -206,7 +206,7 @@ function HyperMarkdownInlineCode({ node: _node, className, children, 'data-hyper
   const files = useContext(HyperMarkdownFiles);
   const text = files && inLink == null ? hyperMarkdownPlainText(children) : null;
   const file = text != null ? files!.match(text, 'code') : null;
-  return file != null ? files!.render(file)
+  return file != null ? files!.render(file, text)
     : <code className={cn('rounded bg-muted px-1.5 py-0.5 font-mono text-sm', className)} data-streamdown="inline-code" {...props}>{children}</code>;
 }
 const fileLinkPlugins = (directional: boolean) => {
