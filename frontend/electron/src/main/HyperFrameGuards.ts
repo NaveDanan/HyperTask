@@ -21,8 +21,10 @@ interface HyperFrameLike {
 function hyperFramePlacement(frame: HyperFrameLike | null | undefined): boolean | undefined {
   if (!frame) return undefined;
   try {
-    for (let current: HyperFrameLike | null = frame, depth = 0; current && depth < 64; current = current.parent, depth++) {
-      if (current.url.startsWith('hyper-app:') || current.origin?.startsWith('hyper-app:')) return true;
+    // Up to the window's own frame, however deep: a file of nested srcdoc frames needs no script to go past any
+    // fixed depth. A chain too long to be real is refused.
+    for (let current: HyperFrameLike | null = frame, depth = 0; current; current = current.parent, depth++) {
+      if (depth > 10_000 || current.url.startsWith('hyper-app:') || current.origin?.startsWith('hyper-app:')) return true;
     }
   } catch { return undefined; }
   return false;

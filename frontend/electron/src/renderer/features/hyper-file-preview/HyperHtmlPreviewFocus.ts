@@ -45,15 +45,20 @@ export function hyperWatchHtmlPreviewFocus(frame: HTMLIFrameElement, taken: () =
   let previous = document.activeElement instanceof HTMLElement && document.activeElement !== frame && document.activeElement !== document.body
     ? document.activeElement : null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const onPointer = () => { seen.pointer = performance.now(); };
+  // The app window lost focus to another window. Coming back, Chromium focuses the app's last field again, which is
+  // not the owner acting in the app; a real click or key there is.
+  let away = false;
+  const onPointer = () => { away = false; seen.pointer = performance.now(); };
   const onKey = (event: KeyboardEvent) => {
     if (MODIFIERS.has(event.key)) return;
+    away = false;
     seen.key = performance.now();
     if (event.key === 'Tab') seen.tab = seen.key;
   };
   const onFocus = (event: FocusEvent) => {
     if (event.target === frame || !(event.target instanceof HTMLElement)) return;
     previous = event.target;
+    if (away) { away = false; return; }
     seen.focus = performance.now();
   };
   // Focus dropped to nothing (a click on blank space): the owner left that field, so it is not where focus goes back.
@@ -63,7 +68,8 @@ export function hyperWatchHtmlPreviewFocus(frame: HTMLIFrameElement, taken: () =
   };
   const check = () => {
     timer = undefined;
-    if (document.activeElement !== frame || !hyperHtmlPreviewFocusTaken({ now: performance.now(), ...seen })) return;
+    if (document.activeElement !== frame) { away = true; return; }
+    if (!hyperHtmlPreviewFocusTaken({ now: performance.now(), ...seen })) return;
     // Back to the owner's field; one that cannot take focus now (gone, disabled, inert) leaves it on the panel.
     if (previous?.isConnected) previous.focus({ preventScroll: true });
     if (document.activeElement === frame || document.activeElement !== previous) frame.parentElement?.focus({ preventScroll: true });
