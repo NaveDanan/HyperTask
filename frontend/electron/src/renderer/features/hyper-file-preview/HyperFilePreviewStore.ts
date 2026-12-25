@@ -113,12 +113,14 @@ export const hyperFilePreviewActions = {
       ? { ...existing, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: existing.revision + 1 }
       : { id, target, ...(meta.size !== undefined && { size: meta.size }), ...(meta.label !== undefined && { label: meta.label }), revision: 0 };
     let tabs = existing ? panel.tabs.map(row => row.id === id ? tab : row) : [...panel.tabs, tab];
-    // Past the limit the first tab that is not this one closes.
+    // Past the limit the first tab that is not this one closes; Ctrl+Shift+T can bring it back.
+    let closed = panel.closed;
     if (tabs.length > MAX_TABS) {
       const drop = tabs.findIndex(row => row.id !== id);
+      closed = [...(closed ?? []).filter(row => row.id !== tabs[drop]!.id), tabs[drop]!].slice(-MAX_CLOSED);
       tabs = tabs.filter((_row, index) => index !== drop);
     }
-    return { ...panel, open: true, activeId: id, tabs };
+    return { ...panel, open: true, activeId: id, tabs, ...(closed && { closed }) };
   },
   activate: (panel: HyperFilePreviewPanelState, id: string): HyperFilePreviewPanelState =>
     panel.activeId === id || !panel.tabs.some(tab => tab.id === id) ? panel : { ...panel, activeId: id },

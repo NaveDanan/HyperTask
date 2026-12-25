@@ -34,10 +34,15 @@ export function hyperFilePreviewSize(size: number, locale: string) {
 const MAIN_MESSAGES: Readonly<Record<string, string>> = {
   [HYPER_BOT_FILE_GONE]: 'hyperBots.preview.gone',
   'This file is too large to preview.': 'hyperBots.preview.tooLarge',
-  'This file exceeds the size limit.': 'hyperBots.preview.tooLarge',
+  'This file exceeds the size limit.': 'hyperBots.preview.overLimit',
   'The file changed while it was being read.': 'hyperBots.preview.changing',
   'The signed-in account changed.': 'hyperBots.preview.accountChanged',
   'Choose a destination outside the managed bot folders.': 'hyperBots.preview.saveOutside',
+  'This bot folder is unavailable.': 'hyperBots.preview.botUnavailable',
+  'This project is unavailable, or you no longer have access to it.': 'hyperBots.preview.projectUnavailable',
+  'Project files are unavailable.': 'hyperBots.preview.projectFilesUnavailable',
+  'The operating system could not open this item.': 'hyperBots.preview.systemOpen',
+  'The bot folder contains an unsafe path or link.': 'hyperBots.preview.unsafePath',
 };
 
 /** The i18n key for a failure: a known message from main, a key, or else the action's own message. */
@@ -59,8 +64,18 @@ async function readPreview(api: HyperFilePreviewApi, target: HyperBotFileTarget)
   if (!target.digest || first.message !== HYPER_BOT_FILE_GONE) return fail(first);
   const { digest: _digest, ...current } = target;
   const second = await api.readFile(current);
-  return second.ok ? { ok: true, value: second.value, target: current, changed: true } : fail(second);
+  if (!second.ok) return fail(second);
+  // The actions keep to the version on show: if the bot changes the file again, they refuse instead of taking that.
+  return { ok: true, value: second.value, target: { ...current, digest: await hyperFilePreviewDigest(second.value.data) }, changed: true };
 }
+
+/** The SHA-256 of a file's bytes, as main addresses a version of a file. */
+async function hyperFilePreviewDigest(data: Uint8Array) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
+  return [...hash].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const sameTarget = (a: HyperBotFileTarget, b: HyperBotFileTarget) => JSON.stringify(a) === JSON.stringify(b);
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => {
   if (a.byteLength !== b.byteLength) return false;
@@ -100,7 +115,11 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
     void readPreview(api, tab.target).then(
       next => {
         if (cancelled) return;
-        setFile(current => current?.ok && next.ok && current.changed === next.changed && sameBytes(current.value.data, next.value.data) ? current : next);
+        setFile(current => {
+          if (!current?.ok || !next.ok || !sameBytes(current.value.data, next.value.data)) return next;
+          // Unchanged bytes keep the view as it is; the actions still take the latest target.
+          return current.changed === next.changed && sameTarget(current.target, next.target) ? current : { ...next, value: current.value };
+        });
       },
       () => { if (!cancelled) setFile({ ok: false, messageKey: 'hyperBots.preview.loadError' }); },
     ).finally(() => { if (!cancelled) setReading(false); });

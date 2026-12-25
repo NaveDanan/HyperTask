@@ -83,6 +83,8 @@ it('keeps at most 30 tabs, closing the first other tab', () => {
   expect(panel.tabs).toHaveLength(30);
   expect(ids(panel)[0]).toBe('f1.txt');
   expect(active(panel)).toBe('f30.txt');
+  // The tab closed to make room can be reopened.
+  expect(ids(A.reopen(panel)!)).toContain('f0.txt');
 });
 
 it('detects the preview kind from the file extension', () => {

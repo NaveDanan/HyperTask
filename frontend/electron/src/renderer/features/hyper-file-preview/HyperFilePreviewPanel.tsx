@@ -1,6 +1,6 @@
 // The preview panel's shell. Layout, resize, maximise, narrow-window sheet and open/close animation follow t3code
 // (apps/web/src/components/preview/PreviewPanelShell.tsx, RightPanelResizeHandle.tsx, RightPanelSheet.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Maximize2, Minimize2, PanelRightClose } from 'lucide-react';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import { useTr } from '@/i18n';
@@ -65,10 +65,15 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
   if (transition.open !== open || transition.width !== size.width || transition.maximized !== maximized) {
     setTransition({ open, width: size.width, maximized, enabled: transition.open !== open });
   }
+  const wasOpen = useRef(open);
   useLayoutEffect(() => {
     const node = host.current;
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
     if (!node) return;
-    if (!open && node.contains(document.activeElement)) returnFocus(node, focusOrigin.current);
+    // Closing the last tab removes the focused tab first, so focus that fell to the page body comes back too.
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (closing && (node.contains(document.activeElement) || lost)) returnFocus(node, focusOrigin.current);
     if (!open) focusOrigin.current = null;
   }, [open]);
   const active = panel.tabs.find(tab => tab.id === panel.activeId) ?? null;
@@ -96,32 +101,48 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
     },
   }), [update]);
   // The narrow-window sheet is modal, as in T3 Code: the chat behind it is inert, so focus moves into the sheet when it
-  // opens, and Tab and Shift+Tab cycle inside it.
+  // opens, comes back to the selected tab when the focused tab closes, and Tab and Shift+Tab cycle inside it.
   const modal = open && !inline;
+  const wasModal = useRef(false);
   useEffect(() => {
     const node = host.current;
-    if (!modal || !node || node.contains(document.activeElement)) return;
+    const opening = modal && !wasModal.current;
+    wasModal.current = modal;
+    if (!modal || !node || node.contains(document.activeElement) || !shown(node)) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!opening && !lost) return;
     const first = node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? focusables(node)[0];
     first?.focus({ preventScroll: true });
+  }, [modal, panel.activeId, panel.tabs.length]);
+  useEffect(() => {
+    if (!modal) return;
+    const onKey = (event: KeyboardEvent) => {
+      const node = host.current;
+      if (event.key !== 'Tab' || event.defaultPrevented || !node || !shown(node)) return;
+      const at = document.activeElement;
+      const inside = !!at && node.contains(at);
+      // A menu or dialog over the sheet keeps its own Tab.
+      if (!inside && at?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      const stops = focusables(node);
+      if (!stops.length) return;
+      const first = stops[0]!, last = stops.at(-1)!;
+      // Focus outside the sheet (the page body after switching app tabs) comes back into it.
+      if (!inside || (event.shiftKey ? at === first : at === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [modal]);
-  const trapTab = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (!modal || event.key !== 'Tab' || event.defaultPrevented) return;
-    const stops = focusables(event.currentTarget);
-    if (!stops.length) return;
-    const first = stops[0]!, last = stops.at(-1)!;
-    const at = document.activeElement;
-    if (event.shiftKey ? at === first || !event.currentTarget.contains(at) : at === last) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  };
   // Escape closes the sheet or restores a maximised panel wherever focus is: opening from a chat card leaves it there.
   const escapes = open && (!inline || maximized);
   useEffect(() => {
     if (!escapes) return;
     const onKey = (event: KeyboardEvent) => {
       // A held Escape repeats; only the first press acts. An open menu or dialog takes its own Escape.
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+      // A Hyper-Bot app tab in the background leaves Escape to the page on show.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || !shown(host.current)) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], [role="listbox"]')) return;
       event.preventDefault();
       update(current => inline ? A.setMaximized(current, false) : A.setOpen(current, false));
@@ -137,7 +158,6 @@ export function HyperFilePreviewPanel({ panel, mode, direction, api, originOf, m
     aria-hidden={!open || undefined}
     inert={!open}
     style={{ [HYPER_RESIZABLE_WIDTH_PROPERTY]: `${size.width}px` } as CSSProperties}
-    onKeyDown={trapTab}
     onFocus={event => {
       const from = event.relatedTarget;
       if (from instanceof HTMLElement && !event.currentTarget.contains(from)) focusOrigin.current = from;

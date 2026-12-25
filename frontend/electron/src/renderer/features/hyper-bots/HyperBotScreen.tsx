@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useHyperChromePanel } from '../home/HyperChromePanel';
-import type { HyperBotsApi, HyperBotsDelivery, HyperBotsSettings } from '@shared/HyperBots';
+import type { HyperBotsApi, HyperBotsDelivery, HyperBotsEvent, HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { HyperBotsController, hyperBotsOutbox, type HyperBotsEditOutcome, type HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import { HyperBotSidebar } from './HyperBotSidebar';
@@ -35,6 +35,16 @@ export interface HyperBotActions {
   saveSettings(settings: HyperBotsSettings): Promise<boolean>;
 }
 let sessionDetailsOpen: boolean | undefined;
+/** The bot list's width when it is shown inside the screen (not in the app's menu). */
+const inlineSidebarWidth = (row: HTMLElement) =>
+  [...row.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0);
+/** Events after which a bot may have changed a stored file: a finished tool step, a run that ended or paused, an approved action that ran. */
+export function hyperBotFilesMayHaveChanged(event: HyperBotsEvent) {
+  if (event.type === 'agent') return event.event.kind === 'tool.completed';
+  if (event.type === 'run') return event.status === 'done' || event.status === 'failed' || event.status === 'waiting_approval';
+  if (event.type === 'approval') return event.status === 'done' || event.status === 'failed';
+  return false;
+}
 export function HyperBotScreen({ userId }: { userId: string }) {
   const [controller] = useState(() => new HyperBotsController(window.hypertask.hyperBots, hyperBotsOutbox(userId)));
   const [restoring, setRestoring] = useState(true);
@@ -80,8 +90,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
       const width = entries[0]?.contentRect.width ?? 0;
       // A removed element reports a width of 0.
       if (!width) return;
-      const node = root.current;
-      setRowWidth(width - (node ? [...node.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0) : 0));
+      setRowWidth(width - (root.current ? inlineSidebarWidth(root.current) : 0));
       if (sessionDetailsOpen === undefined) setDetailsOpen(width >= 1100);
     });
     observer.observe(root.current); return () => observer.disconnect();
@@ -100,6 +109,8 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
     // Ctrl+Alt+B (Cmd+Option+B) shows or hides the panel. The key's position is used, so it works in a Hebrew layout too.
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey || event.code !== 'KeyB') return;
+      // A Hyper-Bot app tab in the background leaves the key to the page on show.
+      if (root.current && typeof root.current.checkVisibility === 'function' && !root.current.checkVisibility()) return;
       event.preventDefault();
       updatePanel(current => preview.setOpen(current, !current.open));
     };
@@ -107,19 +118,27 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
     return () => window.removeEventListener('keydown', onKey);
   }, [hasTabs, updatePanel]);
   // A bot that finishes a tool step, a run or an approved action may have changed a file on show: it is read again, as
-  // T3 Code reads an open file again after each workspace change. Bursts of events are read once.
+  // T3 Code reads an open file again after each workspace change. Any room counts (bots share project files). A burst
+  // is read once, at most 250 ms after it starts; while the panel is hidden the read waits until it is shown.
   const [filesChanged, setFilesChanged] = useState(0);
+  const previewShown = useRef(panel.open);
+  previewShown.current = panel.open;
+  const changedWhileHidden = useRef(false);
   useEffect(() => {
     if (!hasTabs || typeof previewApi?.onEvent !== 'function') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = previewApi.onEvent(event => {
-      const changes = event.type === 'agent' ? event.event.kind === 'tool.completed' : event.type === 'run' || event.type === 'approval';
-      if (!changes) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => setFilesChanged(value => value + 1), 250);
+      if (!hyperBotFilesMayHaveChanged(event)) return;
+      if (!previewShown.current) { changedWhileHidden.current = true; return; }
+      timer ??= setTimeout(() => { timer = undefined; setFilesChanged(value => value + 1); }, 250);
     });
     return () => { clearTimeout(timer); off(); };
   }, [hasTabs, previewApi]);
+  useEffect(() => {
+    if (!panel.open || !changedWhileHidden.current) return;
+    changedWhileHidden.current = false;
+    setFilesChanged(value => value + 1);
+  }, [panel.open]);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
   if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw className={state.phase === 'opening' ? 'animate-spin' : undefined} />{tr('hyperBots.common.refresh')}</Button></div></div>;
@@ -137,7 +156,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const previewRow = (host: HTMLElement) => {
     const row = host.parentElement;
     if (!row) return undefined;
-    return row.clientWidth - [...row.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0);
+    return row.clientWidth - inlineSidebarWidth(row);
   };
   const sidebar = <HyperBotSidebar settings={settings} roomId={snapshot.roomId} summaries={state.summaries} connections={snapshot.connections} busy={state.saving} onSelect={id => { setModal(null); actions.select(id); }} onCreate={() => setModal('create')} onGroup={() => setModal('group')} onVault={() => setModal('vault')} />;
   return <HyperBotPreviewContext.Provider value={openPreview}><div data-hyper-bot data-hyper-drop-zone className={cn('hyper-bot-screen app', coveredByPreview && 'is-preview-maximized')} ref={root}>

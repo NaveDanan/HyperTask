@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsEvent, type HyperBotsSnapshot } from '@shared/HyperBots';
 import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import { HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
@@ -61,7 +61,7 @@ const mode = (root: HTMLElement) => root.querySelector('.hfp-panel')?.getAttribu
 
 it('shows the preview beside the chat when they share a common laptop width, and as a modal sheet only below that', async () => {
   const root = await mount();
-  // A 1280px window less the app's 56px rail and 330px bot list.
+  // A 1280px window less the app's 56px rail and 330px bot list (in the app's menu).
   share(894);
   expect(mode(root)).toBe('inline');
   expect(root.querySelector('.hfp-scrim')).toBeNull();
@@ -70,29 +70,56 @@ it('shows the preview beside the chat when they share a common laptop width, and
   expect(mode(root)).toBe('inline');
   share(719);
   expect(mode(root)).toBe('sheet');
+  // A bot list shown inside the screen takes its width from the chat and the preview.
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('sidebar') ? 300 : 0; });
+  onTestFinished(() => width.mockRestore());
+  expect(root.querySelector('.hyper-bot-screen > aside.sidebar')).not.toBeNull();
+  share(1020);
+  expect(mode(root)).toBe('inline');
+  share(1019);
+  expect(mode(root)).toBe('sheet');
   expect(root.querySelector('.hfp-scrim')).not.toBeNull();
   // The chat behind the sheet takes no focus.
   expect(root.querySelector('main.chat')?.hasAttribute('inert')).toBe(true);
 });
 
-it('reads the shown file again after a bot finishes a tool step or a run, once per burst', async () => {
+const emit = (event: HyperBotsEvent) => act(() => { for (const listener of listeners) listener(event); });
+
+it('reads the shown file again after a bot finishes a tool step, a run or an approved action, once per burst', async () => {
   text = 'first';
   const root = await mount();
   share(894);
   expect(root.querySelector('.hfp-line__text')?.textContent).toBe('first');
-  const reads = api.readFile.mock.calls.length;
-  text = 'second';
-  // A step that has not finished does not read the file.
-  act(() => { for (const listener of listeners) listener({ type: 'message', roomId: 'ops', messageId: 'm' }); });
+  let reads = api.readFile.mock.calls.length;
+  // Nothing that could have changed a file: no read.
+  emit({ type: 'message', roomId: 'ops', messageId: 'm' });
+  emit({ type: 'run', roomId: 'ops', runId: 'r', status: 'running' });
+  emit({ type: 'approval', roomId: 'ops', approvalId: 'a', status: 'pending' });
+  emit({ type: 'agent', roomId: 'ops', runId: 'r', event: { kind: 'tool.started' } as never });
   await settle(60);
   expect(api.readFile.mock.calls.length).toBe(reads);
-  act(() => {
-    for (const listener of listeners) {
-      listener({ type: 'agent', roomId: 'ops', runId: 'r', event: { kind: 'tool.completed' } as never });
-      listener({ type: 'run', roomId: 'ops', runId: 'r', status: 'done' });
-    }
-  });
+  const cases: Array<[HyperBotsEvent, string]> = [
+    [{ type: 'agent', roomId: 'other', runId: 'r', event: { kind: 'tool.completed' } as never }, 'after a step'],
+    [{ type: 'run', roomId: 'ops', runId: 'r', status: 'done' }, 'after a run'],
+    [{ type: 'approval', roomId: 'ops', approvalId: 'a', status: 'done' }, 'after an approved action'],
+  ];
+  for (const [event, next] of cases) {
+    text = next;
+    emit(event);
+    emit(event);
+    await settle(80);
+    expect(api.readFile.mock.calls.length).toBe(reads + 1);
+    expect(root.querySelector('.hfp-line__text')?.textContent).toBe(next);
+    reads += 1;
+  }
+  // While the panel is hidden the read waits until it is shown.
+  act(() => useHyperFilePreviewStore.getState().update('u:ops', current => A.setOpen(current, false)));
+  text = 'while hidden';
+  emit({ type: 'run', roomId: 'ops', runId: 'r', status: 'done' });
   await settle(80);
+  expect(api.readFile.mock.calls.length).toBe(reads);
+  act(() => useHyperFilePreviewStore.getState().update('u:ops', current => A.setOpen(current, true)));
+  await settle(20);
   expect(api.readFile.mock.calls.length).toBe(reads + 1);
-  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('second');
+  expect(root.querySelector('.hfp-line__text')?.textContent).toBe('while hidden');
 });

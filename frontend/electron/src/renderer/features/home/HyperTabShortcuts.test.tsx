@@ -40,6 +40,13 @@ it('Ctrl+W closes the preview tab of a page that takes it, and the app tab other
   expect(closeCurrentTab).toHaveBeenCalledTimes(1);
   expect(press({ key: 'T', shiftKey: true, code: 'KeyT' }).defaultPrevented).toBe(true);
   expect(reopen).toHaveBeenCalledTimes(1);
+  // A Hebrew layout reports another letter for the W key: the preview still takes it, the app tab does not close.
+  open = true;
+  expect(press({ key: 'ו', code: 'KeyW' }).defaultPrevented).toBe(true);
+  expect(close).toHaveBeenCalledTimes(3);
+  open = false;
+  expect(press({ key: 'ו', code: 'KeyW' }).defaultPrevented).toBe(false);
+  expect(closeCurrentTab).toHaveBeenCalledTimes(1);
   unregister();
   // Nothing to reopen: the key passes on.
   expect(press({ key: 'T', shiftKey: true, code: 'KeyT' }).defaultPrevented).toBe(false);
