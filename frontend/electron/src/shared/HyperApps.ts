@@ -8,6 +8,8 @@ export const HyperAppsChannel = {
   build: 'hyper-apps:build',
   buildRun: 'hyper-apps:build-run',
   openSandbox: 'hyper-apps:open-sandbox',
+  /** Serves one HTML file from the Hyper-Bot preview as an isolated page (shared/HyperHtmlPreview.ts). */
+  openHtmlPreview: 'hyper-apps:open-html-preview',
   progress: 'hyper-apps:progress',
   cancel: 'hyper-apps:cancel',
   /** Capability operations (docs/HYPER_CAPABILITIES.md); one invoke channel and one event channel. */
@@ -39,6 +41,7 @@ export type HyperAppActivity = 'inspect' | 'edit' | 'validate' | 'repair' | 'fin
 export interface HyperAppsApi {
   buildRun?(input: HyperAppRequest): Promise<IpcResult<HyperAppBuildResult>>;
   openSandbox?(input: { source: string; locale: 'he' | 'en-US'; theme: 'light' | 'dark' }): Promise<IpcResult<{ url: string; channel: string }>>;
+  openHtmlPreview?(input: { html: string }): Promise<IpcResult<{ url: string }>>;
   build(input: HyperAppRequest): Promise<IpcResult<string>>;
   onProgress(listen: (update: { id: string; source: string; repairing: boolean; activity?: HyperAppActivity; detail?: string; event?: HyperAgentEvent }) => void): () => void;
   cancel(id: string): Promise<void>;
