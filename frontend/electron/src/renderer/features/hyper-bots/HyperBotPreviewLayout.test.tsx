@@ -136,7 +136,7 @@ it('reads the shown file again after a bot finishes a tool step, a run or an app
   expect(root.querySelector('.hfp-line__text')?.textContent).toBe('hidden during the delay');
 });
 
-it('closing the last tab of the sheet with Ctrl+W puts focus in the message box', async () => {
+it('closing the last tab of the sheet with Ctrl+W puts focus on the panel toggle, which stays', async () => {
   const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
   onTestFinished(() => rects.mockRestore());
   const root = await mount();
@@ -145,6 +145,6 @@ it('closing the last tab of the sheet with Ctrl+W puts focus in the message box'
   expect(root.querySelector('.hfp-panel')!.contains(document.activeElement)).toBe(true);
   await act(async () => { hyperRunTabShortcut('close'); });
   await settle();
-  expect(root.querySelector('[data-hfp-toggle]')).toBeNull();
-  expect(document.activeElement?.getAttribute('data-testid')).toBe('composer-editor');
+  expect(useHyperFilePreviewStore.getState().panels['u:ops']?.open).toBe(false);
+  expect(document.activeElement).toBe(root.querySelector('[data-hfp-toggle]'));
 });
