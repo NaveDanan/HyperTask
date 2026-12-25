@@ -1,0 +1,54 @@
+/**
+ * Rendered HTML files in the Hyper-Bot file preview. A model writes these files, or the owner uploads them
+ * from anywhere, so each page runs isolated: main serves it from `hyper-app://preview/<key>` (memory only,
+ * bound to the window that asked), and the panel shows it in a frame with an opaque origin.
+ *
+ * What holds the page in:
+ * - The frame sandbox allows scripts only: no same origin (so no app storage, cookies or `window.hypertask`),
+ *   no popups, no top navigation, no forms, no downloads, no modals.
+ * - The response CSP blocks every load from outside the document (only inline code, styles and data:/blob:
+ *   media), and its `sandbox` directive keeps the page opaque even if it were ever loaded outside the frame.
+ * - `Connection-Allowlist: ()` stops WebRTC, which `connect-src` does not cover.
+ * - Main cancels any frame navigation that is not to a preview page it is serving, so links and redirects
+ *   inside the page go nowhere.
+ * - The desktop renderer's CSP is unchanged: it already allows `hyper-app:` frames for Hyper Apps.
+ */
+export const HYPER_HTML_PREVIEW_SANDBOX = 'allow-scripts';
+
+/** The same limit as a file read for preview (HYPER_BOT_PREVIEW_BYTES); a decoded page is never longer. */
+export const HYPER_HTML_PREVIEW_LIMIT = 16 * 1024 * 1024;
+
+export const HYPER_HTML_PREVIEW_ORIGIN = 'hyper-app://preview/';
+
+export const HYPER_HTML_PREVIEW_PAGE_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' blob:",
+  "style-src 'unsafe-inline' blob:",
+  'img-src data: blob:',
+  'media-src data: blob:',
+  'font-src data:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "manifest-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  `sandbox ${HYPER_HTML_PREVIEW_SANDBOX}`,
+].join('; ');
+
+/** Headers for every `hyper-app://preview/*` response, found or not. */
+export function hyperHtmlPreviewHeaders(): Record<string, string> {
+  return {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy': HYPER_HTML_PREVIEW_PAGE_CSP,
+    'connection-allowlist': '()',
+  };
+}
+
+/** Permissions the frame never gets, whatever the page asks for. */
+export const HYPER_HTML_PREVIEW_ALLOW = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'; hid 'none'; bluetooth 'none'";

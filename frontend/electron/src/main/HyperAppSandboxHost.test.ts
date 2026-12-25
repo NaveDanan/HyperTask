@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
+import { HYPER_HTML_PREVIEW_LIMIT, HYPER_HTML_PREVIEW_PAGE_CSP, hyperHtmlPreviewHeaders } from '@shared/HyperHtmlPreview';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
 import { registerHyperAppSandboxHost, registerHyperAppScheme } from './HyperAppSandboxHost';
 const calls = vi.hoisted(() => ({ handlers: new Map<string, (event: any, raw: unknown) => Promise<any>>(),
@@ -97,4 +98,55 @@ it('keeps no page when the window closes while a version 3 app compiles', async 
   const pending = open(event, { source: JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Late', subtitle: '', files: { 'App.tsx': 'export default function App() { return <main>late</main>; }\n' } }), locale: 'en-US', theme: 'light' });
   destroyed = true;
   expect(await pending).toMatchObject({ ok: false });
+});
+
+it('serves an HTML preview page as written, isolated by its headers, to the window that asked only', async () => {
+  const sender = Object.assign(new EventEmitter(), { id: 12, getURL: () => 'file:///test/index.html' });
+  const other = Object.assign(new EventEmitter(), { id: 13, getURL: () => 'file:///test/index.html' });
+  const event = { sender }, otherEvent = { sender: other };
+  registerHyperAppSandboxHost({ isTrustedSender: current => current === event || current === otherEvent, broadcast: vi.fn(), webContents: () => [] });
+  const open = calls.handlers.get(HyperAppsChannel.openHtmlPreview)!;
+  const html = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src *"><base href="https://example.invalid/"><script>fetch("https://example.invalid")</script>';
+  expect(await open({ sender: Object.assign(new EventEmitter(), { id: 99 }) }, { html })).toMatchObject({ ok: false });
+  expect(await open(event, { html, extra: 1 })).toMatchObject({ ok: false });
+  expect(await open(event, { html: 'x'.repeat(HYPER_HTML_PREVIEW_LIMIT + 1) })).toMatchObject({ ok: false });
+  const result = await open(event, { html });
+  expect(result).toMatchObject({ ok: true });
+  expect(result.value.url).toMatch(/^hyper-app:\/\/preview\/[0-9a-f-]{36}$/);
+  const response = calls.protocol!(new Request(result.value.url));
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe(html);
+  // The header policy wins over anything the page declares: a meta tag can only narrow it.
+  expect(Object.fromEntries(response.headers)).toEqual(hyperHtmlPreviewHeaders());
+  expect(response.headers.get('content-security-policy')).toBe(HYPER_HTML_PREVIEW_PAGE_CSP);
+  for (const directive of ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "form-action 'none'", "base-uri 'none'", 'sandbox allow-scripts'])
+    expect(HYPER_HTML_PREVIEW_PAGE_CSP.split('; ')).toContain(directive);
+  expect(HYPER_HTML_PREVIEW_PAGE_CSP).not.toMatch(/https?:|\*|'self'|allow-same-origin|allow-popups|allow-top-navigation|allow-forms|allow-downloads/);
+  expect(response.headers.get('connection-allowlist')).toBe('()');
+  const missing = calls.protocol!(new Request('hyper-app://preview/missing'));
+  expect(missing.status).toBe(404);
+  expect(Object.fromEntries(missing.headers)).toEqual(hyperHtmlPreviewHeaders());
+
+  // Frames may load only pages being served; the page's links, redirects and refreshes go nowhere.
+  const navigate = (target: EventEmitter, url: string, isMainFrame = false) => {
+    const preventDefault = vi.fn();
+    target.emit('will-frame-navigate', { isMainFrame, url, preventDefault });
+    return preventDefault.mock.calls.length === 0;
+  };
+  expect(navigate(sender, result.value.url)).toBe(true);
+  for (const url of ['https://example.invalid/', 'http://127.0.0.1:1/', 'file:///C:/Windows/win.ini', 'data:text/html,<p>x', 'hyper-app://preview/missing', 'hyper-app://preview/' + result.value.url.slice(-36) + '/x', 'about:blank', 'not a url'])
+    expect(navigate(sender, url), url).toBe(false);
+  expect(navigate(sender, 'https://example.invalid/', true)).toBe(true);
+
+  // Each window keeps its last four pages; others' pages are untouched.
+  const theirs = await open(otherEvent, { html: '<p>theirs</p>' });
+  const later = [];
+  for (let index = 0; index < 4; index++) later.push(await open(event, { html: `<p>${index}</p>` }));
+  expect(calls.protocol!(new Request(result.value.url)).status).toBe(404);
+  for (const page of later) expect(calls.protocol!(new Request(page.value.url)).status).toBe(200);
+  sender.emit('destroyed');
+  for (const page of later) expect(calls.protocol!(new Request(page.value.url)).status).toBe(404);
+  expect(await calls.protocol!(new Request(theirs.value.url)).text()).toBe('<p>theirs</p>');
+  other.emit('did-navigate');
+  expect(calls.protocol!(new Request(theirs.value.url)).status).toBe(404);
 });

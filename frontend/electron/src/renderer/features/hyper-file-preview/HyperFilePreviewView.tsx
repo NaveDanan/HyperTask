@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { HyperFilePreviewAction, HyperFilePreviewFailure, HyperFilePreviewLoading, HyperFilePreviewNotice } from './HyperFilePreviewChrome';
 import { hyperDecodePreviewText, hyperFilePreviewDelimiter, hyperFilePreviewExtension, hyperFilePreviewKind } from './HyperFilePreviewKind';
 import { HYPER_FILE_PREVIEW_RENDERERS } from './HyperFilePreviewRenderers';
+import HyperFilePreviewHtml, { hyperFilePreviewIsHtml } from './HyperFilePreviewHtml';
 import type { HyperFilePreviewTab } from './HyperFilePreviewStore';
 
 const HyperFilePreviewSource = lazy(() => import('./HyperFilePreviewSource'));
@@ -21,6 +22,13 @@ const HyperFilePreviewTable = lazy(() => import('./HyperFilePreviewTable'));
 
 /** Text shows its first 1 MB, as in the reference viewer; Save gets the whole file. */
 export const HYPER_FILE_PREVIEW_TEXT_BYTES = 1024 * 1024;
+
+/** The toggle's label while rendered (go to source) and while showing source (go back). */
+const HYPER_FILE_PREVIEW_TOGGLE = {
+  markdown: ['hyperBots.preview.showMarkdownSource', 'hyperBots.preview.showRenderedMarkdown'],
+  html: ['hyperBots.preview.showHtmlSource', 'hyperBots.preview.showRenderedHtml'],
+  table: ['hyperBots.preview.showSource', 'hyperBots.preview.showTable'],
+} as const;
 
 export type HyperFilePreviewApi = Pick<HyperBotsApi, 'readFile' | 'saveFile' | 'launchFile' | 'revealFile'>;
 
@@ -97,7 +105,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
   const name = tab.target.name;
   const kind = hyperFilePreviewKind({ name });
   const delimiter = hyperFilePreviewDelimiter({ name });
-  const renderedMode = kind === 'markdown' ? 'markdown' : delimiter ? 'table' : null;
+  const renderedMode = kind === 'markdown' ? 'markdown' : hyperFilePreviewIsHtml(name) ? 'html' : delimiter ? 'table' : null;
   const rendered = tab.rendered ?? true;
   const defaultWrap = useAppearancePref(prefs => prefs.wordWrap);
   const wrap = tab.wrap ?? defaultWrap;
@@ -164,7 +172,8 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
   const body = file === null ? <HyperFilePreviewLoading />
     : !file.ok ? <HyperFilePreviewFailure message={tr(file.messageKey)} onRetry={() => setRetry(value => value + 1)} />
     : textKind ? (!content ? <HyperFilePreviewLoading /> : <Suspense fallback={<HyperFilePreviewLoading />}>
-      {delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} />
+      {renderedMode === 'html' && rendered ? <HyperFilePreviewHtml data={file.value.data} name={name} />
+        : delimiter && rendered ? <HyperFilePreviewTable text={content.text} delimiter={delimiter} label={label} />
         : kind === 'markdown' && rendered ? <div className="hfp-scroll" role="region" aria-label={label} tabIndex={0}><HyperMarkdown content={content.text} directional className="hfp-markdown" /></div>
         : <HyperFilePreviewSource name={name} text={content.text} wrap={wrap} label={label} />}
     </Suspense>)
@@ -189,7 +198,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
         {size !== undefined && size > 0 && <bdi className="hfp-crumbs__size" dir="ltr">{hyperFilePreviewSize(size, locale)}</bdi>}
       </div>
       {renderedMode && <HyperFilePreviewAction
-        label={rendered ? tr(renderedMode === 'markdown' ? 'hyperBots.preview.showMarkdownSource' : 'hyperBots.preview.showSource') : tr(renderedMode === 'markdown' ? 'hyperBots.preview.showRenderedMarkdown' : 'hyperBots.preview.showTable')}
+        label={tr(HYPER_FILE_PREVIEW_TOGGLE[renderedMode][rendered ? 0 : 1])}
         pressed={rendered} onPress={() => onPatch({ rendered: !rendered })}>
         {rendered ? <Code2 className="size-3.5" /> : renderedMode === 'table' ? <Table2 className="size-3.5" /> : <Eye className="size-3.5" />}
       </HyperFilePreviewAction>}
@@ -208,7 +217,7 @@ export function HyperFilePreviewView({ tab, api, origin, onPatch, refreshKey }: 
       <HyperFilePreviewAction label={tr('hyperBots.preview.reveal')} disabled={!!busy} onPress={reveal}><FolderOpen className="size-3.5" /></HyperFilePreviewAction>
     </div>
     {file?.ok && file.changed && <HyperFilePreviewNotice>{tr('hyperBots.preview.changedSinceReply')}</HyperFilePreviewNotice>}
-    {content?.truncated && <HyperFilePreviewNotice>{tr('hyperBots.preview.truncated', { namedArgs: { size: (size ?? 0).toLocaleString(locale) } })}</HyperFilePreviewNotice>}
+    {content?.truncated && !(renderedMode === 'html' && rendered) && <HyperFilePreviewNotice>{tr('hyperBots.preview.truncated', { namedArgs: { size: (size ?? 0).toLocaleString(locale) } })}</HyperFilePreviewNotice>}
     {body}
   </div>;
 }
