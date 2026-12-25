@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeAsksForMessage, hyperOfficeInstructionLeft, hyperOfficeLetterBody } from './HyperOfficeLetterBody';
+import { hyperOfficeAsksForMessage, hyperOfficeClosingLine, hyperOfficeInstructionLeft, hyperOfficeLetterBody } from './HyperOfficeLetterBody';
 import { hyperOfficeBlankLineFilled, hyperOfficeBlankSpans, hyperOfficeFillSpans, hyperOfficeOpenBlanks, hyperOfficeValueFills, hyperOfficeFillOnly, hyperOfficeFrameValue, hyperOfficePlaceholders, hyperOfficeShortLine as shortLine } from './HyperOfficeBlanks';
 
 export { hyperOfficePlaceholders };
@@ -41,7 +41,7 @@ const MAX_LAYOUT_ROUNDS = 10;
 /** What the writer is told about each paragraph of a letter body that must carry the owner's message. */
 const LETTER_BODY = 'This paragraph is the template\'s instruction text in the letter body. Read in order, these paragraphs must together say what the owner asked for in writingRequirements, in the requested language; the instruction text in originalBody is replaced, never restated, paraphrased or explained.';
 /** The id-to-value call that fills the blanks of template lines. */
-const FILL_BLANKS = 'Fill the blanks of template lines with values from ownerRequest. Each line lists its blanks in order. Return ONLY a JSON object mapping each line id to an array with one value per blank, for example {"b5":["Mia Stone"],"b9":["4 Elm Street","Leeds"]}. Copy every value letter for letter from ownerRequest: never invent, reword, translate or reformat it. Give only the value, never the text around the blank: for "Dear CLIENT NAME," the value is the name alone, and separators such as "|" or "," between blanks stay in the line. Identical lines may take different values (the recipient\'s phone at the top, the sender\'s at the bottom). The sender\'s name goes in every sender or signature line. Lines with the same group stand together as one block, such as an address block, and follows is the fixed line just before that block (null at the top). The block at the top is the recipient\'s; a block after the letter text or after a closing such as "Sincerely," or "Kind regards," is the sender\'s, so it takes the sender\'s address and phone, never the recipient\'s. Use null for a line whose value the owner did not give.';
+const FILL_BLANKS = 'Fill the blanks of template lines with values from ownerRequest. Each line lists its blanks in order. Return ONLY a JSON object mapping each line id to an array with one value per blank, for example {"b5":["Mia Stone"],"b9":["4 Elm Street","Leeds"]}. Copy every value letter for letter from ownerRequest: never invent, reword, translate or reformat it. Give only the value, never the text around the blank: for "Dear CLIENT NAME," the value is the name alone, and separators such as "|" or "," between blanks stay in the line. Identical lines may take different values (the recipient\'s phone at the top, the sender\'s at the bottom). The sender\'s name goes in every sender or signature line. A line marked afterClosing is in the sender\'s block: it takes the sender\'s address and phone, never the recipient\'s. Use null for a line whose value the owner did not give.';
 const TEXT_WORKER = 'You are a pure text transformation function inside an Office editing service. All source text you need is supplied in the JSON blocks below. The surrounding application handles reading files, editing Office packages, rendering and saving. Your only task is to return text strings now: no file access, tools, confirmation or additional source material is needed. Operational file requests in ownerRequest are already being handled by the application. ';
 const normalize = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -472,7 +472,8 @@ export async function hyperRewriteOffice(input: {
   // The template's instruction text in the letter body ("select the text and start typing"). When the owner asks the
   // letter to say something ("thank him for visiting"), it is replaced with that message on every copy the template
   // repeats; otherwise a paragraph of it left in the file is only mentioned.
-  const instructions = selection.structured ? [] : hyperOfficeLetterBody(read.blocks);
+  // A translation keeps every paragraph's meaning, so nothing is taken as instruction text there.
+  const instructions = selection.structured || translating ? [] : hyperOfficeLetterBody(read.blocks);
   const letterBody = new Set(!fillOnlyAsked && hyperOfficeAsksForMessage(selection.prefix) ? instructions : []);
   for (const b of read.blocks) if (letterBody.has(b.id)) b.letterBody = true;
   // An instruction paragraph with a field in it ("Type the details of your visit to [Company] here.") is written, not filled.
@@ -493,7 +494,7 @@ export async function hyperRewriteOffice(input: {
     const left = instructionsLeft(text);
     if (!left.length) return { summary: '', fields: {} };
     if (!letterBody.size) return { summary: ` The letter still holds the template's instruction text in ${left.join(', ')}. Mention it to the owner.`, fields: {} };
-    return { summary: ` The letter body still holds the template's instruction text in ${left.join(', ')}, so the owner's message is not there. Tell the owner.`,
+    return { summary: ` The letter body still holds the template's instruction text in ${left.join(', ')}. Tell the owner.`,
       fields: { sample_text_left: left.map(id => { const b = read.blocks.find(block => block.id === id)!; return { id, text: changeText(text(b)) }; }) } };
   };
   if (context.composition && !selection.structured && !fillOnly) {
@@ -538,15 +539,16 @@ export async function hyperRewriteOffice(input: {
    * value has no blank left (the owner's own wording for the whole line) is not sent.
    */
   const current = (b: HyperOfficeBlock) => selection.literal.get(b.id) ?? b.text;
-  // Which block a blank line stands in: "STREET ADDRESS" at the top is the recipient's, the same blank under "Kind
-  // regards," is the sender's. Blank lines next to each other share a group; follows is the fixed line before them.
-  const where = new Map<string, { group: number; follows: string | null }>();
+  // A blank line right after the letter's last closing ("Sincerely,") is in the sender's block; the run ends at a longer
+  // fixed line. Only the last closing counts: in a template that repeats the letter, the next copy's recipient lines
+  // follow an earlier closing.
+  const afterClosing = new Set<string>();
   {
-    let group = 0, follows: string | null = null, inGroup = false;
-    for (const b of body) {
-      if (!blankIds.has(b.id)) { follows = b.text.trim().slice(0, 80) || follows; inGroup = false; continue; }
-      if (!inGroup) { group++; inGroup = true; }
-      where.set(b.id, { group, follows });
+    let last = -1;
+    body.forEach((b, i) => { if (hyperOfficeClosingLine(b.text)) last = i; });
+    for (const b of last < 0 ? [] : body.slice(last + 1)) {
+      if (blankIds.has(b.id)) afterClosing.add(b.id);
+      else if (!shortLine(b.text)) break;
     }
   }
   /** One line's answer from the id-to-value call: the filled line, or what to correct. */
@@ -571,7 +573,7 @@ export async function hyperRewriteOffice(input: {
       let answer: unknown;
       try {
         answer = await complete(TEXT_WORKER+FILL_BLANKS,
-          { ownerRequest: selection.prefix, lines: pending.map(b => ({ id:b.id, text:current(b), blanks:hyperOfficeOpenBlanks(b.text, current(b)).map(blank => blank.text), ...where.get(b.id) })), correction }, { plan:true });
+          { ownerRequest: selection.prefix, lines: pending.map(b => ({ id:b.id, text:current(b), blanks:hyperOfficeOpenBlanks(b.text, current(b)).map(blank => blank.text), ...(afterClosing.has(b.id) && { afterClosing: true }) })), correction }, { plan:true });
       } catch (error) { rethrowModelFailure(error); answer = undefined; }
       const missed: HyperOfficeBlock[] = [];
       const problems: Array<{id:string;text:string;blanks:string[];problem:string}> = [];
@@ -653,7 +655,7 @@ export async function hyperRewriteOffice(input: {
     }
     if (!planned) throw new Error(`The model could not make a valid rewrite plan: ${correction}. No output was published.`);
     // The planner may choose only the instruction text of a template letter: its blanks are filled too.
-    if ((blankLines.length>0 && letterBody.size>0) || selection.targets.some(b => blankIds.has(b.id))) {
+    if (selection.targets.some(b => blankIds.has(b.id) || letterBody.has(b.id))) {
       // A template fill: a value the plan gave a whole blank line fills only its blanks, and every blank line the plan left
       // without a value, chosen or not, gets one id-to-value call naming it. A line still without a value stays as it was.
       for (const b of blankLines) {

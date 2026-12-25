@@ -765,7 +765,7 @@ describe('a template fill writes only the blanks',()=>{
   const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['York'],g7:['555-0199']}]);
   const {edits}=await run(request+' Just fill "STREET ADDRESS" with "4 Elm Street" and keep everything else as it is.',complete);
   expect(asked).toEqual(['fill']);
-  expect(JSON.parse(complete.mock.calls[0][1]).lines.find((line:{id:string})=>line.id==='g6')).toEqual({id:'g6',text:'4 Elm Street | CITY NAME',blanks:['CITY NAME'],group:2,follows:'Kind regards,'});
+  expect(JSON.parse(complete.mock.calls[0][1]).lines.find((line:{id:string})=>line.id==='g6')).toEqual({id:'g6',text:'4 Elm Street | CITY NAME',blanks:['CITY NAME'],afterClosing:true});
   expect(edits?.find(edit=>edit.id==='g6')).toEqual({id:'g6',text:'4 Elm Street | York'});
  });
  it('refuses a value that repeats the blank\'s own words, and a planned value that only replaces part of a blank',async()=>{
@@ -803,13 +803,14 @@ describe('a template fill tells the id-to-value call which block each blank line
  const right={s1:['Ada Moss'],s2:['41 Birch Road'],s3:['Salem','OR 97301'],s4:['503-555-0142'],s5:['Ada Moss'],s8:['Ben Hale'],s9:['Brightside Co'],s11:['775-555-0177']};
  const run=async(ask:string,answers:unknown[])=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-owner-'));
+  const blocks=typeof answers[0]==='object'&&answers[0]!==null&&'blocks' in (answers[0] as object)?(answers.shift() as {blocks:typeof source}).blocks:source;
   const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
   const complete=vi.fn<Complete>(async()=>JSON.stringify(answers.shift() ?? {}));
   try {
    const bridge=new HyperArtifactBridge();
    vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
     let data:Record<string,unknown>={ok:true};
-    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:source};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks};
     if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
     if(args[1]==='check-layout')data={ok:true,issues:[]};
     return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
@@ -820,14 +821,23 @@ describe('a template fill tells the id-to-value call which block each blank line
    return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,complete};
   } finally {fs.rmSync(directory,{recursive:true,force:true});}
  };
- it('tells the fill call which block each line stands in, and that a block after the closing is the sender\'s',async()=>{
+ it('marks only the blank lines after the closing as the sender\'s, and says nothing about the lines at the top',async()=>{
   const {line,complete}=await run(request,[{...right,s10:['8 Cedar Lane','Reno','NV 89501']}]);
-  const first=JSON.parse(complete.mock.calls[0][1]);
-  expect(first.lines.find((l:{id:string})=>l.id==='s2')).toMatchObject({group:1,follows:null});
-  expect(first.lines.find((l:{id:string})=>l.id==='s10')).toMatchObject({group:2,follows:'Sincerely,'});
-  expect(complete.mock.calls[0][0]).toContain('a block after the letter text or after a closing such as "Sincerely," or "Kind regards," is the sender\'s');
+  const lines=JSON.parse(complete.mock.calls[0][1]).lines as Array<{id:string;afterClosing?:boolean;group?:number}>;
+  expect(lines.filter(l=>l.afterClosing).map(l=>l.id)).toEqual(['s8','s9','s10','s11']);
+  expect(lines.some(l=>'group' in l||'follows' in l)).toBe(false);
+  expect(complete.mock.calls[0][0]).toContain('A line marked afterClosing is in the sender\'s block: it takes the sender\'s address and phone, never the recipient\'s.');
+  expect(complete.mock.calls[0][0]).not.toContain('The block at the top is the recipient');
   expect(complete).toHaveBeenCalledTimes(1);
   expect(line('s10')).toBe('8 Cedar Lane | Reno, NV 89501');
+ });
+ it('leaves the sender\'s header above the recipient unmarked, and marks only after the last closing of a repeated letter',async()=>{
+  // The ordinary layout: the sender's header, the date and the recipient stand together at the top with no empty block between them.
+  const header=['Sender’s Name','STREET ADDRESS','PHONE NUMBER','DATE','RECIPIENT FIRST AND LAST NAME','STREET ADDRESS','Dear RECIPIENT NAME,','We are glad to start this partnership with you.','Sincerely,','Sender’s Name'];
+  const twice=[...header,...header].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const {complete}=await run(request,[{blocks:twice},{}]);
+  const lines=JSON.parse(complete.mock.calls[0][1]).lines as Array<{id:string;afterClosing?:boolean}>;
+  expect(lines.filter(l=>l.afterClosing).map(l=>l.id)).toEqual(['h20']);
  });
 });
 
@@ -840,6 +850,8 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
  const copy=['Ada Moss','41 Birch Road','Dear Ada Moss,',S1,S2,S3,'Warm regards,','Ben Hale'];
  const source=[...copy,...copy].map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
  const message:Record<string,string>={
+  t2:'Thank you so much for coming to our spring dinner.',
+  t3:'Thank you so much for joining our spring dinner.',
   t4:'Thank you for visiting our studio last week; it was a real pleasure to show you around and talk.',
   t5:'We would love to see you again, so please come back next month for our open studio day.',
   t6:'Just reply to this letter and we will save a place for you and anyone you would like to bring.'};
@@ -871,7 +883,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
    const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
     context:{request,model:'test',complete}}).catch(error=>({error}));
    const edits=plans.at(-1)?.edits ?? [];
-   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written,drafts:()=>drafts};
+   return {result:result as Record<string,unknown>,line:(id:string)=>edits.find(edit=>edit.id===id)?.text,written,drafts:()=>drafts,complete};
   } finally {fs.rmSync(directory,{recursive:true,force:true});}
  };
  const request='Use my saved letter template for a new letter to Ada Moss, 41 Birch Road. Thank her for visiting our studio and invite her back next month. Keep the sender, letterhead and design.';
@@ -899,7 +911,7 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect(result.sample_text_left).toEqual([{id:'t4',text:S1},{id:'t12',text:S1}]);
  });
  it('fills a standing sentence with a field in it, never rewrites it with the message',async()=>{
-  const withField=['Ada Moss','41 Birch Road','Dear Ada Moss,','We look forward to working with [Company Name] again next year.',S2,S3,'Warm regards,','Ben Hale']
+  const withField=['Ada Moss','41 Birch Road','Dear Ada Moss,','We look forward to working with [Company Name] again next year.',S1,S3,'Warm regards,','Ben Hale']
    .map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
   const {result,written}=await run('Use my saved letter template for a new letter to Ada Moss. Thank her for visiting and invite her back next month.',{targets:['t5'],literals:[]},false,withField);
   expect(result.error).toBeUndefined();
@@ -934,6 +946,37 @@ describe('a template letter carries the message the owner asked for (s4-he-reuse
   expect((written[0].blocks as Array<{id:string;letterBody?:string}>).map(block=>[block.id,Boolean(block.letterBody)])).toEqual([['t4',false]]);
   expect(line('t5')).toBeUndefined();
   expect(result.sample_text_left).toBeUndefined();
+ });
+ const letter=(texts:string[])=>texts.map((text,i)=>({id:'t'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+ const thank='Use my saved letter for Ada Moss and thank her for coming to the spring dinner.';
+ it('never takes Word\'s "click here" prompts in a finished letter for instruction text',async()=>{
+  const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','To reply, click here to open the booking form or call 555-0142.',
+   'Number of guests: Click or tap here to enter text.','Warm regards,','Ben Hale']);
+  const {result,line}=await run(thank,{targets:['t3'],literals:[]},false,finished);
+  expect(result.error).toBeUndefined();
+  expect(line('t4')).toBeUndefined();
+  expect(line('t5')).toBeUndefined();
+  expect(String(result.summary)).not.toContain('instruction text');
+ });
+ it('keeps a standing paragraph about fonts when the body holds no editing instruction',async()=>{
+  const finished=letter(['Ada Moss','Dear Ada Moss,','We are glad you will join our spring dinner.','To change the fonts of your menu cards, our designer will send three samples.','Warm regards,','Ben Hale']);
+  const {result,line}=await run(thank,{targets:['t3'],literals:[]},false,finished);
+  expect(result.error).toBeUndefined();
+  expect(line('t4')).toBeUndefined();
+  expect(String(result.summary)).not.toContain('instruction text');
+ });
+ it('takes nothing as instruction text in a translation',async()=>{
+  const {result,written}=await run('Translate this letter into Hebrew and invite her back next month.',{targets:['t4'],literals:[]},false);
+  expect(result.error).toBeUndefined();
+  expect((written[0].blocks as Array<{id:string;letterBody?:string}>).map(block=>[block.id,Boolean(block.letterBody)])).toEqual([['t4',false]]);
+ });
+ it('fills no blank line the planner never chose when it chose only standing text',async()=>{
+  const slip=letter(['Dear Ada Moss,','We are glad you came to the spring dinner.',S1,'Warm regards,','Ben Hale','Please return this reply slip to us by the third of May.','Name: [Guest Name]']);
+  const {result,line,complete}=await run(thank,{targets:['t2'],literals:[]},false,slip);
+  expect(result.error).toBeUndefined();
+  expect(complete.mock.calls.some(([system])=>system.includes('Fill the blanks'))).toBe(false);
+  expect(result.unfilled_blanks).toBeUndefined();
+  expect(line('t7')).toBeUndefined();
  });
  it('keeps the message of a sentence that names the file',()=>{
   expect(hyperOfficeWritingBrief('Use Letter.docx to thank her for coming. Keep the layout.')).toBe('Use the document to thank her for coming. Keep the layout.');

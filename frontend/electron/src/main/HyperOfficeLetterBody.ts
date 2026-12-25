@@ -1,8 +1,9 @@
 /**
  * The template's own instruction text in the body of a letter: paragraphs between its greeting ("Dear …,", "שלום …,")
  * and its closing ("Sincerely,", "בברכה,"), on every copy the template repeats, that hold a distinctive phrase of a Word
- * template's editing instructions ("select the text", "start typing", "כאן כותבים"). Only those are replaced with the
- * owner's message; standing text is never judged by words, so a miss leaves the letter as it was.
+ * template's editing instructions ("select the text", "start typing", "כאן כותבים"). A style tip ("to change the fonts")
+ * counts only in a body that also holds such a phrase. Only those are replaced with the owner's message; standing text is
+ * never judged by words, so a miss leaves the letter as it was.
  */
 type Block = { id: string; text: string; body: boolean };
 
@@ -12,24 +13,36 @@ const CLOSING = /^\s*(?:Sincerely|Yours|Kind regards|Best regards|Warm regards|R
 const short = (text: string, most: number) => text.trim().split(/\s+/).length <= most;
 
 /** Distinctive phrases of a Word template's editing instructions, matched as whole phrases, never as single words. */
-const INSTRUCTION = /(?<![\p{L}\p{N}])(?:(?:type\s+the\s+body|select\s+the\s+text|start\s+typing|click\s+here\s+to|click\s+or\s+tap\s+here|this\s+is\s+where\s+the\s+body|to\s+change\s+the\s+fonts|lorem\s+ipsum|כאן\s+כותבים|בוחרים\s+את\s+הטקסט\s+ומתחילים\s+להקליד|לשנות\s+גופנים|לחץ\s+או\s+הקש\s+כאן)(?![\p{L}\p{N}])|לכרטיסייה\s+[„"“])/giu;
+const CORE = /(?<![\p{L}\p{N}])(?:type\s+the\s+body|select\s+the\s+text|start\s+typing|this\s+is\s+where\s+the\s+body|lorem\s+ipsum|כאן\s+כותבים|בוחרים\s+את\s+הטקסט\s+ומתחילים\s+להקליד)(?![\p{L}\p{N}])/giu;
+/** Style tips of a Word template: instruction text only next to a CORE phrase in the same letter body. */
+const STYLE = /(?<![\p{L}\p{N}])(?:(?:to\s+change\s+the\s+fonts|לשנות\s+גופנים)(?![\p{L}\p{N}])|לכרטיסייה\s+[„"“])/giu;
 
-/** The instruction phrases a text holds, lower case with single spaces. */
-const phrases = (text: string) => (text.match(INSTRUCTION) ?? []).map(phrase => phrase.toLowerCase().replace(/\s+/g, ' '));
+/** The phrases of one list a text holds, lower case with single spaces. */
+const found = (list: RegExp, text: string) => (text.match(list) ?? []).map(phrase => phrase.toLowerCase().replace(/\s+/g, ' '));
+const phrases = (text: string) => [...found(CORE, text), ...found(STYLE, text)];
 
-/** Whether a paragraph is the template's instruction text. */
-export const hyperOfficeInstructionText = (text: string) => phrases(text).length > 0;
+/** Whether a paragraph holds an editing instruction that is the template's instruction text on its own. */
+export const hyperOfficeInstructionText = (text: string) => found(CORE, text).length > 0;
+
+/** Whether a line is a letter's closing ("Sincerely,", "בברכה,"). */
+export const hyperOfficeClosingLine = (text: string) => short(text, 5) && CLOSING.test(text);
 
 /** The ids of the instruction paragraphs between a greeting and the closing after it, all copies together, in order. */
 export function hyperOfficeLetterBody(blocks: readonly Block[]): string[] {
   const ids: string[] = [];
-  let open: string[] | undefined;
+  let open: Array<{ id: string; core: boolean; style: boolean }> | undefined;
   for (const block of blocks) {
     if (!block.body || !/\p{L}/u.test(block.text)) continue;
     if (short(block.text, 8) && GREETING.test(block.text)) { open = []; continue; }
     if (!open) continue;
-    if (short(block.text, 5) && CLOSING.test(block.text)) { ids.push(...open); open = undefined; continue; }
-    if (hyperOfficeInstructionText(block.text)) open.push(block.id);
+    if (hyperOfficeClosingLine(block.text)) {
+      // A style tip counts only in a body that also holds a core editing phrase.
+      const core = open.some(paragraph => paragraph.core);
+      ids.push(...open.filter(paragraph => paragraph.core || (core && paragraph.style)).map(paragraph => paragraph.id));
+      open = undefined; continue;
+    }
+    const core = hyperOfficeInstructionText(block.text), style = found(STYLE, block.text).length > 0;
+    if (core || style) open.push({ id: block.id, core, style });
   }
   return ids;
 }

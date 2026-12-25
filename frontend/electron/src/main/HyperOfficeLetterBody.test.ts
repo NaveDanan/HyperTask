@@ -15,8 +15,7 @@ describe('the instruction text in the body of a template letter', () => {
   });
 
   it('is told only by distinctive editing phrases, never by single words', () => {
-    for (const text of ['Select the text and start typing.', 'Click here to enter text.', 'Click or tap here to enter a date.', 'Lorem ipsum dolor sit amet.',
-      'בוחרים את הטקסט ומתחילים להקליד.', 'לחץ או הקש כאן כדי להזין טקסט.'])
+    for (const text of ['Select the text and start typing.', 'Type the body of your letter here.', 'Lorem ipsum dolor sit amet.', 'בוחרים את הטקסט ומתחילים להקליד.'])
       expect(hyperOfficeInstructionText(text)).toBe(true);
     for (const text of ['Our autumn menu is served in the Design room from the Home tab of our site.', 'Please type your answers on the enclosed form.',
       'Pay the deposit of 300 EUR to IBAN DE89 3704 0044 0532 0130 00.', 'Our typing course teaches you to choose the right fonts and colours.',
@@ -24,8 +23,18 @@ describe('the instruction text in the body of a template letter', () => {
       'To pay online, click Invoices in the menu, type reference INV-2231 and send 240 GBP to IBAN GB29 NWBK 6016 1331 9268 19.',
       'To book leave, open the Time tab and click Request.', 'Set menu with a drink on tap: 18 GBP', 'Please sign this document to confirm the paint colour (Sage 12).',
       'הכרטיסייה שלך כוללת 10 כניסות ותקפה לחצי שנה מיום הרכישה.', 'נא להחזיר את התבנית עד יום חמישי, ודמי הפיקדון בסך 50 ש"ח יוחזרו.',
-      'לחצו על הקישור כדי לאשר הגעה עד 3 במאי.'])
+      'לחצו על הקישור כדי לאשר הגעה עד 3 במאי.',
+      // Word's content-control prompts also stand in finished letters: an RSVP line, a booking phone, a form field.
+      'Click here to book your table, or call 555-0142.', 'Number of guests: Click or tap here to enter text.', 'לחץ או הקש כאן כדי להזין טקסט.'])
       expect(hyperOfficeInstructionText(text)).toBe(false);
+  });
+
+  it('counts a style tip only in a body that also holds a core editing phrase', () => {
+    const tips = ['To change the fonts of the menu cards, our designer will send three samples.', 'רוצים לשנות גופנים? עוברים לכרטיסייה „בית”.'];
+    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', ...tips, 'Kind regards,']))).toEqual([]);
+    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'Select the text and start typing.', ...tips, 'Kind regards,']))).toEqual(['b2', 'b3', 'b4']);
+    // The core phrase must be in the same letter body, not in another copy.
+    expect(hyperOfficeLetterBody(blocks(['Dear Ada,', 'Select the text and start typing.', 'Kind regards,', 'Dear Ben,', ...tips, 'Kind regards,']))).toEqual(['b2']);
   });
 
   it('is still left when a draft keeps its own phrase or most of its wording, never judged by the list otherwise', () => {
